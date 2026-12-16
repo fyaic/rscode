@@ -119,3 +119,10 @@ test('every title bar button and gear entry has a handler, and a press opens its
 	await handlers.get('slim.hide.scm')!();
 	expect(commands.at(-1)).toBe('workbench.action.closeSidebar');
 });
+
+test('Git is off by default, and its button shows only with it on', () => {
+	const { configurationDefaults, menus } = slimManifest.contributes;
+	expect(configurationDefaults['git.enabled']).toBe(false);
+	const gated = menus.titleBar.filter(item => item.when?.startsWith('config.git.enabled && '));
+	expect(gated.map(item => item.command)).toEqual(['slim.show.scm']);
+});

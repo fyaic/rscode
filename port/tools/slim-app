@@ -39,6 +39,9 @@ const defaults = {
 	'editor.minimap.enabled': false,
 	'testing.gutterEnabled': false,
 	'debug.showInStatusBar': 'never',
+	// Claude runs `git` itself. The Git extension runs `git status` after every change of a file, also of Claude's. With the
+	// setting on, Source Control and its button come back, without a restart.
+	'git.enabled': false,
 	'chat.disableAIFeatures': true,
 };
 
@@ -63,10 +66,10 @@ exec "$real" --user-data-dir "$data" "$@"
 // side bar, as on the activity bar. The app sets no key for an extension's view, nor for Source Control without a
 // repository: `opened` then goes by the button pressed last, which `slim.view` holds.
 const opened = (view: string) => `!foldersViewVisible && !activeViewlet && slim.view == '${view}'`;
-const views = [
+const views: { id: string; title: string; icon: string; open: string; shown: string; enabled?: string }[] = [
 	{ id: 'explorer', title: 'Explorer', icon: '$(files)', open: 'workbench.view.explorer', shown: 'foldersViewVisible' },
 	{ id: 'search', title: 'Search', icon: '$(search)', open: 'workbench.view.search', shown: 'searchViewletVisible' },
-	{ id: 'scm', title: 'Source Control', icon: '$(source-control)', open: 'workbench.view.scm', shown: `activeViewlet == 'workbench.view.scm' || ${opened('scm')}` },
+	{ id: 'scm', title: 'Source Control', icon: '$(source-control)', open: 'workbench.view.scm', shown: `activeViewlet == 'workbench.view.scm' || ${opened('scm')}`, enabled: 'config.git.enabled' },
 	{ id: 'claude', title: 'Claude Code Sessions', icon: '$(claude)', open: 'workbench.view.extension.claude-sessions-sidebar', shown: opened('claude') },
 ];
 // The activity bar's gear goes with it: its menu's entries a shell needs.
@@ -103,8 +106,8 @@ export const slimManifest = {
 		submenus: [{ id: 'slim.manage', label: 'Manage', icon: '$(settings-gear)' }],
 		menus: {
 			titleBar: [
-				...views.flatMap(({ id, shown }, index) => [
-					{ command: `slim.show.${id}`, when: `!sideBarVisible || !(${shown})`, group: `0_leading@${index}` },
+				...views.flatMap(({ id, shown, enabled }, index) => [
+					{ command: `slim.show.${id}`, when: `${enabled ? `${enabled} && ` : ''}(!sideBarVisible || !(${shown}))`, group: `0_leading@${index}` },
 					{ command: `slim.hide.${id}`, when: `sideBarVisible && (${shown})`, group: `0_leading@${index}` },
 				]),
 				{ submenu: 'slim.manage', group: 'navigation@20000' },
