@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { keepsExtension, launcher, slimAppFolder, slimStart } from './slim-app';
+import { keepsExtension, launcher, slimAppFolder, slimManifest, slimStart } from './slim-app';
 
 const app = mkdtempSync(join(tmpdir(), 'slim-app-test-'));
 afterAll(() => rmSync(app, { recursive: true }));
@@ -68,11 +68,14 @@ test('the launcher keeps the app out of the ~/.rscode folder of the full one, an
 // Runs the slim extension's code against a window with `tabs` and a Claude Code extension that may come later.
 async function start(tabs: unknown[], claudeInstalled: boolean) {
 	const commands: string[] = [];
-	const state = new Map<string, unknown>();
+	const handlers = new Map<string, () => Promise<void>>();
 	let installed = claudeInstalled;
 	let changed = async () => {};
 	const vscode = {
-		commands: { executeCommand: async (command: string) => void commands.push(command) },
+		commands: {
+			executeCommand: async (command: string) => void commands.push(command),
+			registerCommand: (id: string, handler: () => Promise<void>) => void handlers.set(id, handler),
+		},
 		extensions: {
 			getExtension: () => installed ? { activate: async () => {} } : undefined,
 			onDidChange: (listener: () => Promise<void>) => { changed = listener; return { dispose: () => { changed = async () => {}; } }; },
@@ -82,9 +85,8 @@ async function start(tabs: unknown[], claudeInstalled: boolean) {
 	};
 	const module = { exports: {} as { activate(context: unknown): Promise<void> } };
 	new Function('require', 'exports', slimStart)(() => vscode, module.exports);
-	const activate = () => module.exports.activate({ globalState: { get: (key: string) => state.get(key), update: async (key: string, value: unknown) => void state.set(key, value) }, subscriptions: [] });
-	await activate();
-	return { commands, activate, install: async () => { installed = true; await changed(); await changed(); } };
+	await module.exports.activate({ subscriptions: [] });
+	return { commands, handlers, install: async () => { installed = true; await changed(); await changed(); } };
 }
 
 const openClaude = 'claude-vscode.primaryEditor.open';
@@ -98,11 +100,13 @@ test('Claude opens in an empty window, not over restored tabs, and once when it 
 	expect(later.commands.filter(command => command === openClaude)).toHaveLength(1);
 });
 
-test('the activity bar is trimmed on the first start only, so an icon the user brings back stays', async () => {
-	const window = await start([], true);
-	const trims = () => window.commands.filter(command => command === 'show.toggleCompositePinned').length;
-	const first = trims();
-	expect(first).toBeGreaterThan(0);
-	await window.activate();
-	expect(trims()).toBe(first);
+test('every title bar button and gear entry has a handler, and a press opens its view', async () => {
+	const { commands, handlers } = await start([{}], true);
+	const { menus } = slimManifest.contributes;
+	const buttons = [...menus.titleBar, ...menus['slim.manage']].flatMap(item => 'command' in item ? [item.command] : []);
+	expect([...handlers.keys()].sort()).toEqual(buttons.sort());
+	await handlers.get('slim.show.scm')!();
+	expect(commands.at(-1)).toBe('workbench.view.scm');
+	await handlers.get('slim.hide.scm')!();
+	expect(commands.at(-1)).toBe('workbench.action.closeSidebar');
 });

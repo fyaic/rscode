@@ -30,8 +30,8 @@ const defaults = {
 	'workbench.startupEditor': 'none',
 	// Claude opens in the editor area (slimStart), so a second chat beside it would only cost another web page and process.
 	'workbench.secondarySideBar.defaultVisibility': 'hidden',
-	// A row of icons over the side bar instead of a column of their own.
-	'workbench.activityBar.location': 'top',
+	// The title bar has the icons (slimManifest).
+	'workbench.activityBar.location': 'hidden',
 	'workbench.tips.enabled': false,
 	'extensions.ignoreRecommendations': true,
 	'editor.minimap.enabled': false,
@@ -57,17 +57,69 @@ fi
 exec "$real" --user-data-dir "$data" "$@"
 `;
 
-// The slim extension's code: Claude opens as the first tab of a folder's window, in place of the empty editor area. A
-// window that restored tabs, or was given a file, keeps them. The first start of a profile also takes Run and Debug and
-// Extensions off the activity bar; its context menu and the View menu bring them back.
+// The side bar's views as title bar buttons. `shown` is the when clause of the view being open: a press then closes the
+// side bar, as on the activity bar. The app sets no key for an extension's view, nor for Source Control without a
+// repository: `opened` then goes by the button pressed last, which `slim.view` holds.
+const opened = (view: string) => `!foldersViewVisible && !activeViewlet && slim.view == '${view}'`;
+const views = [
+	{ id: 'explorer', title: 'Explorer', icon: '$(files)', open: 'workbench.view.explorer', shown: 'foldersViewVisible' },
+	{ id: 'search', title: 'Search', icon: '$(search)', open: 'workbench.view.search', shown: 'searchViewletVisible' },
+	{ id: 'scm', title: 'Source Control', icon: '$(source-control)', open: 'workbench.view.scm', shown: `activeViewlet == 'workbench.view.scm' || ${opened('scm')}` },
+	{ id: 'claude', title: 'Claude Code Sessions', icon: '$(claude)', open: 'workbench.view.extension.claude-sessions-sidebar', shown: opened('claude') },
+];
+// The activity bar's gear goes with it: its menu's entries a shell needs.
+const manage = [
+	{ id: 'commands', title: 'Command Palette...', open: 'workbench.action.showCommands', group: '1_command@1' },
+	{ id: 'settings', title: 'Settings', open: 'workbench.action.openSettings', group: '2_configuration@1' },
+	{ id: 'extensions', title: 'Extensions', open: 'workbench.view.extensions', group: '2_configuration@2' },
+	{ id: 'keybindings', title: 'Keyboard Shortcuts', open: 'workbench.action.openGlobalKeybindings', group: '2_configuration@3' },
+	{ id: 'theme', title: 'Color Theme', open: 'workbench.action.selectTheme', group: '2_configuration@4' },
+];
+const commands = [
+	...views.flatMap(({ id, title, icon }) => [{ command: `slim.show.${id}`, title, icon }, { command: `slim.hide.${id}`, title, icon }]),
+	...manage.map(({ id, title }) => ({ command: `slim.manage.${id}`, title })),
+];
+
+export const slimManifest = {
+	name: 'rscode-slim', displayName: 'RSCode Slim', publisher: 'rscode', version: '1.0.0', engines: { vscode: '*' },
+	main: './main.js', activationEvents: ['onStartupFinished'],
+	// The folder's content is not read, so the title bar works before the folder is trusted.
+	capabilities: { untrustedWorkspaces: { supported: true } },
+	enabledApiProposals: ['contribTitleBar'],
+	contributes: {
+		configurationDefaults: defaults,
+		commands,
+		submenus: [{ id: 'slim.manage', label: 'Manage', icon: '$(settings-gear)' }],
+		menus: {
+			titleBar: [
+				...views.flatMap(({ id, shown }, index) => [
+					{ command: `slim.show.${id}`, when: `!sideBarVisible || !(${shown})`, group: `0_leading@${index}` },
+					{ command: `slim.hide.${id}`, when: `sideBarVisible && (${shown})`, group: `0_leading@${index}` },
+				]),
+				{ submenu: 'slim.manage', group: 'navigation@20000' },
+			],
+			'slim.manage': manage.map(({ id, group }) => ({ command: `slim.manage.${id}`, group })),
+			commandPalette: commands.map(({ command }) => ({ command, when: 'false' })),
+		},
+	},
+};
+
+// The slim extension's code: the commands above, and Claude opens as the first tab of a folder's window, in place of the
+// empty editor area. A window that restored tabs, or was given a file, keeps them.
 export const slimStart = `const vscode = require('vscode');
 
 exports.activate = async context => {
-	if (!context.globalState.get('activityBarTrimmed')) {
-		await context.globalState.update('activityBarTrimmed', true);
-		for (const view of ['workbench.view.debug', 'workbench.view.extensions']) {
-			await vscode.commands.executeCommand('show.toggleCompositePinned', view);
-		}
+	const run = (command, view) => async () => {
+		await vscode.commands.executeCommand('setContext', 'slim.view', view);
+		await vscode.commands.executeCommand(command);
+	};
+	const register = (id, handler) => context.subscriptions.push(vscode.commands.registerCommand(id, handler));
+	for (const { id, open } of ${JSON.stringify(views.map(({ id, open }) => ({ id, open })))}) {
+		register('slim.show.' + id, run(open, id));
+		register('slim.hide.' + id, run('workbench.action.closeSidebar'));
+	}
+	for (const { id, open } of ${JSON.stringify(manage.map(({ id, open }) => ({ id, open })))}) {
+		register('slim.manage.' + id, () => vscode.commands.executeCommand(open));
 	}
 	const openClaude = async () => {
 		const claude = vscode.extensions.getExtension('anthropic.claude-code');
@@ -156,11 +208,7 @@ export async function slimAppFolder(app: string) {
 		rmSync(join(store, file));
 	}
 	mkdirSync(join(extensions, 'rscode-slim'));
-	writeFileSync(join(extensions, 'rscode-slim/package.json'), JSON.stringify({
-		name: 'rscode-slim', displayName: 'RSCode Slim', publisher: 'rscode', version: '1.0.0', engines: { vscode: '*' },
-		main: './main.js', activationEvents: ['onStartupFinished'],
-		contributes: { configurationDefaults: defaults },
-	}, null, '\t'));
+	writeFileSync(join(extensions, 'rscode-slim/package.json'), JSON.stringify(slimManifest, null, '\t'));
 	writeFileSync(join(extensions, 'rscode-slim/main.js'), slimStart);
 	const product = JSON.parse(readFileSync(join(app, 'product.json'), 'utf8'));
 	// Without `updateUrl` the update service is off: an update would replace the slim app with the full one.
