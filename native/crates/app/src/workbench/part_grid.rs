@@ -502,7 +502,8 @@ impl Workbench {
     fn stored_part_hidden(&self, part: Part) -> bool {
         let stored = self.workspace_storage.lock().unwrap().get(&format!("{STORAGE_PREFIX}{}", hidden_key(part))).map(|value| value == "true");
         stored.unwrap_or(match part {
-            Part::SideBar => self.folder.is_none(),
+            // RSCode Slim's extension registers the setting (docs/packaging.md), so in RSCode it is never set.
+            Part::SideBar => self.folder.is_none() || self.setting("slim.openSideBar") == false,
             Part::ActivityBar | Part::Editor => false,
             Part::Panel | Part::AuxiliaryBar => true,
         })

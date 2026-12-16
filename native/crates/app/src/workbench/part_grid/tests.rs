@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use config::registry::Registry;
+use config::service::Settings;
 use config::workspace::Workspace;
 use exthost::scan::scan_extension;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
@@ -18,11 +20,15 @@ pub(in crate::workbench) struct Stores {
 }
 
 pub(in crate::workbench) fn open<'a>(folder: Option<PathBuf>, stores: &Stores, cx: &'a mut TestAppContext) -> (gpui::Entity<Workbench>, &'a mut VisualTestContext) {
+    open_with(crate::default_settings(), folder, stores, cx)
+}
+
+fn open_with<'a>(settings: Arc<Mutex<Settings>>, folder: Option<PathBuf>, stores: &Stores, cx: &'a mut TestAppContext) -> (gpui::Entity<Workbench>, &'a mut VisualTestContext) {
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
     let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
     let (profile, workspace) = (stores.profile.clone(), stores.workspace.clone());
     let (workbench, cx) = cx.add_window_view(|_, cx| {
-        let mut workbench = Workbench::new(theme, app_root, folder.map(Workspace::folder), Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx);
+        let mut workbench = Workbench::new(theme, app_root, folder.map(Workspace::folder), Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx);
         workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), std::env::temp_dir().join("code-gpui-part-grid-keybindings.json"));
         workbench.restore_profile_state(profile.clone(), profile);
         workbench.restore_workspace_state(workspace);
@@ -58,6 +64,23 @@ fn the_side_bar_is_hidden_in_an_empty_window_and_cmd_b_toggles_it_for_the_next_o
     window_cx.update(|window, _| window.remove_window());
 
     let (reopened, window_cx) = open(None, &stores, cx);
+    assert!(side_bar_visible(&reopened, window_cx));
+}
+
+/// RSCode Slim (port/tools/slim-app): a folder opens without the side bar until the user shows it there.
+#[gpui::test]
+fn the_side_bar_starts_hidden_in_a_folder_with_the_slim_setting_and_stays_as_left(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!("code-gpui-slim-side-bar-{}", std::process::id()));
+    let slim = serde_json::json!({ "contributes": { "configuration": { "properties": { "slim.openSideBar": { "type": "boolean", "default": false } } } } });
+    let settings = || Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[("rscode.rscode-slim", &slim)]), folder.join("User"), None)));
+    let (workbench, window_cx) = open(Some(folder.clone()), &stores(), cx);
+    assert!(side_bar_visible(&workbench, window_cx));
+
+    let stores = stores();
+    let (workbench, window_cx) = open_with(settings(), Some(folder.clone()), &stores, cx);
+    assert!(!side_bar_visible(&workbench, window_cx));
+    window_cx.simulate_keystrokes(&crate::keybindings::primary_keys("secondary-b"));
+    let (reopened, window_cx) = open_with(settings(), Some(folder.clone()), &stores, cx);
     assert!(side_bar_visible(&reopened, window_cx));
 }
 

@@ -98,6 +98,8 @@ export const slimManifest = {
 			properties: {
 				// The app reads it (app/src/workbench/title_bar_style.rs `tabs_in_title_bar`).
 				'slim.tabsInTitleBar': { type: 'boolean', default: true, description: 'Show the editor tabs in the title bar, in place of the command center, while the window has one editor group.' },
+				// The app reads it (app/src/workbench/part_grid.rs `stored_part_hidden`).
+				'slim.openSideBar': { type: 'boolean', default: false, description: 'Show the side bar in a folder opened for the first time. After that a folder opens as it was left.' },
 				// Claude's own button opens the tab that the title bar's Claude Code Sessions opens too.
 				'slim.hiddenEditorActions': { type: 'array', items: { type: 'string' }, default: ['claude-vscode.editor.openLast'], description: 'The commands whose buttons the editor title leaves out.' },
 			},
