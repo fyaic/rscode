@@ -158,6 +158,8 @@ On an Apple silicon Mac with Xcode, [rustup](https://rustup.rs), [Bun](https://b
 
 To update, install the new RSCode release, update the checkout to the same version and repeat steps 2 to 4; step 1 again when the VS Code version changes. Settings, extensions and sessions are in `~/.rscode-slim` and stay.
 
+The decisions are in `port/notes.md`, "RSCode Slim", and the measurements in `port/results/slim.md`.
+
 ### Traps of RSCode Slim
 
 **Trap:** the binary reads `~/.rscode` whatever `dataFolderName` in product.json says (`app/src/main.rs::default_user_data`). The bundle's executable is therefore a script that passes `--user-data-dir` to the binary beside it. A start of that binary without the script uses the data of the full app.

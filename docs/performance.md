@@ -101,6 +101,7 @@ The tree-sitter work is off the main thread; TextMate's is on it, in slices. Tre
 Measure a release build. The debug profile builds the port's crates without optimization (`native/Cargo.toml`), so a debug build is much slower and points at the wrong places. The release profile links with fat LTO in one codegen unit: after an edit to `app`, a release build takes about 11 minutes on the Studio and the release test binary of the gates 16 to 21 (`port/notes.md`, "Build speed").
 
 - The whole app: `port/tools/perf/bench`. Its header has the method. `port/results/project/benchmark.md` has the full command and how to read the numbers.
+- The whole app with a Claude Code chat, its launch, memory and CPU while a reply streams: `port/tools/bench-claude` (macOS). `port/results/slim.md` has a run and how to read it.
 - Frame times without a window: the ignored tests of [Budgets](#frame-times-measured-inside-tests), with `cargo gc test --release -p app -- --ignored <name> --nocapture`. They draw a real workbench without a GPU.
 - A benchmark of one GPUI path with Criterion: the skill in `.agents/skills/gpui-bench` has the rules. The main one: no `test-support` feature in a benchmark, or it measures test code.
 - Where the time goes: `sample <pid>` or Instruments (Time Profiler, `xctrace record --template 'Time Profiler'`) on the release app. For "who caused this draw", add `#[track_caller]` logging to `notify` for the run.

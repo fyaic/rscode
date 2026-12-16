@@ -29,7 +29,7 @@ Find the row of the code you are about to change and read its file before the fi
 | `unsafe` code, FFI, a raw pointer, a `Send` or `Sync` impl | [memory-safety.md](memory-safety.md) |
 | A `render`, `key_context`, a list row, tokenization, startup | [performance.md](performance.md) |
 | A new view, a role or label, focus, an announcement, a High Contrast color | [accessibility.md](accessibility.md) |
-| `port/tools/macos/package-app`, `app/src/update.rs`, `port/product.json`, `.github/workflows`: packages, signing, the update feed | [packaging.md](packaging.md) |
+| `port/tools/macos/package-app`, `port/tools/slim-app`, `app/src/update.rs`, `port/product.json`, `.github/workflows`: packages, signing, the update feed | [packaging.md](packaging.md) |
 | Any test, a comparison with the reference, CI | [testing.md](testing.md) |
 
 ## Reuse before adding

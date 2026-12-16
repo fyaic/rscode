@@ -1,0 +1,227 @@
+#!/usr/bin/env bun
+// Benchmark of whole apps with one Claude Code chat open (macOS), beside port/tools/bench, which opens no chat.
+// Each run has new data and extensions folders, so exactly one chat opens. It measures from outside the process:
+//   page: launch to the chat page's first message; chat: launch to the page asking for its `claude` process
+//   memory: footprint of the process tree and the WebKit processes started since, SETTLE s after launch. WebKit's GPU
+//           process holds 230 MB more while the window is in front (port/results/slim.md): `front` says which it was
+//   stream: CPU by process while a canned reply streams for 20 s, 50 pieces of 12 characters a second, in % of a core
+//   git: the CPU of the Git extension's `git` calls in those 20 s, which `stream` does not include;
+//        0 when the window is behind another, where the extension does not refresh
+// The reply costs no tokens: `claudeCode.claudeProcessWrapper` is this file, which passes everything on to the real
+// `claude` and then writes the deltas itself. Claude Code must be signed in.
+//
+//   APPS="name1=executable1;name2=executable2" [FOLDER=<repository>] [RUNS=3] [CHURN=1] [GIT=0] port/tools/bench-claude
+//   CHURN=1 changes a Markdown file of FOLDER every second of the stream, as Claude's edits do: give a clone.
+//   GIT=0 turns the Git extension off. CLAUDE_EXTENSION names the extension's folder (default: the newest in ~/.rscode).
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, loadavg } from 'node:os';
+import { join } from 'node:path';
+
+const SETTLE = 21, STREAM_AT = 25, STREAM_SECONDS = 20;
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+if (process.env.BENCH_CLAUDE_LOG) {
+	await wrapClaude(process.env.BENCH_CLAUDE_LOG);
+} else {
+	await main();
+}
+
+/** The process wrapper: the real `claude` (argv), then the canned reply STREAM_AT s after its first answer. */
+async function wrapClaude(log: string) {
+	const claude = spawn(process.argv[2], process.argv.slice(3), { stdio: ['pipe', 'pipe', 'inherit'] });
+	process.stdin.pipe(claude.stdin);
+	process.stdin.on('end', () => claude.kill());
+	for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+		process.on(signal, () => { claude.kill(signal); process.exit(0); });
+	}
+	claude.on('exit', code => process.exit(code ?? 0));
+	let seen = '';
+	await new Promise<void>(answered => claude.stdout.on('data', data => {
+		process.stdout.write(data);
+		if (!seen.includes('"control_response"')) {
+			seen += data;
+			if (seen.includes('"control_response"')) {
+				answered();
+			}
+		}
+	}));
+	await sleep(STREAM_AT * 1000);
+	const session_id = /"session_id":"([^"]+)"/.exec(seen)?.[1] ?? crypto.randomUUID();
+	const put = (message: object) => process.stdout.write(JSON.stringify({ ...message, session_id, parent_tool_use_id: null, uuid: crypto.randomUUID() }) + '\n');
+	const event = (event: object) => put({ type: 'stream_event', event });
+	const usage = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+	const message = { id: 'msg_bench', type: 'message', role: 'assistant', model: 'claude-bench', stop_sequence: null, usage };
+	const step = (i: number) => `## Step ${i}\n\nThe **renderer** reads \`state.rows[${i}]\` and draws the *visible* part only, so the cost follows the window and not the document.\n\n- first item ${i}\n- second item with \`code\`\n\n\`\`\`ts\nexport function row${i}(rows: string[], from: number): string[] {\n\treturn rows.slice(from, from + ${i}).map(row => row.trimEnd());\n}\n\`\`\`\n\n`;
+	let text = '';
+	for (let i = 1; text.length < STREAM_SECONDS * 600; i++) {
+		text += step(i);
+	}
+	appendFileSync(log, `start ${Date.now()}\n`);
+	event({ type: 'message_start', message: { ...message, content: [], stop_reason: null } });
+	event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+	const start = Date.now();
+	let sent = 0;
+	while (Date.now() - start < STREAM_SECONDS * 1000) {
+		for (const due = Math.floor((Date.now() - start) / 20) * 12; sent < due; sent += 12) {
+			event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(sent, sent + 12) } });
+		}
+		await sleep(20);
+	}
+	appendFileSync(log, `end ${Date.now()}\n`);
+	put({ type: 'assistant', message: { ...message, content: [{ type: 'text', text: text.slice(0, sent) }], stop_reason: 'end_turn' } });
+	event({ type: 'content_block_stop', index: 0 });
+	event({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage });
+	event({ type: 'message_stop' });
+}
+
+type Processes = Map<number, { parent: number; cpu: number; path: string }>;
+
+function processes(): Processes {
+	const lines = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,time=,comm='], { encoding: 'utf8', maxBuffer: 1 << 26 }).stdout.split('\n');
+	return new Map(lines.flatMap(line => {
+		const [, pid, parent, time, path] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line) ?? [];
+		return pid ? [[Number(pid), { parent: Number(parent), cpu: time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0), path }] as const] : [];
+	}));
+}
+
+/** The app's process tree, and the WebKit processes that were not there `before`: launchd is their parent. */
+function ofApp(app: number, before: Processes, now: Processes): number[] {
+	const tree = new Set([app]);
+	for (let size = 0; size !== tree.size;) {
+		size = tree.size;
+		now.forEach(({ parent }, pid) => tree.has(parent) && tree.add(pid));
+	}
+	return [...now].filter(([pid, { path }]) => tree.has(pid) || !before.has(pid) && path.includes('WebKit')).map(([pid]) => pid);
+}
+
+function footprint(pid: number): number {
+	const [, size, unit] = /Footprint: ([\d.]+) (KB|MB|GB)/.exec(spawnSync('footprint', ['-p', String(pid)], { encoding: 'utf8' }).stdout) ?? [];
+	return size ? Number(size) * { KB: 1 / 1024, MB: 1, GB: 1024 }[unit as 'KB' | 'MB' | 'GB'] : 0;
+}
+
+function round(value: number): number {
+	return Math.round(value * 100) / 100;
+}
+
+function byName(entries: [path: string, value: number][]): Record<string, number> {
+	const sums: Record<string, number> = {};
+	for (const [path, value] of entries) {
+		const name = path.split('/').at(-1)!;
+		sums[name] = round((sums[name] ?? 0) + value);
+	}
+	return sums;
+}
+
+async function main() {
+	const apps = (process.env.APPS ?? '').split(';').filter(Boolean).map(app => [app.slice(0, app.indexOf('=')), app.slice(app.indexOf('=') + 1)]);
+	if (apps.length === 0) {
+		throw new Error('APPS is not set: see the header of port/tools/bench-claude');
+	}
+	const installed = join(homedir(), '.rscode/extensions');
+	const newest = () => join(installed, readdirSync(installed).filter(name => name.startsWith('anthropic.claude-code-')).sort(Bun.semver.order as never).at(-1)!);
+	const claude = process.env.CLAUDE_EXTENSION ?? newest();
+	// A short path: VS Code's socket is in the data folder, and a socket's path has at most 103 characters.
+	const work = mkdtempSync('/tmp/bench-claude-');
+	const folder = process.env.FOLDER ?? join(work, 'folder');
+	if (!process.env.FOLDER) {
+		mkdirSync(folder);
+		writeFileSync(join(folder, 'a.ts'), 'export const a = 1;\n');
+	}
+	const git = join(work, 'git');
+	writeFileSync(git, `#!/usr/bin/python3\nimport os,sys,time,subprocess,resource\nr=subprocess.run(['/usr/bin/git',*sys.argv[1:]]).returncode\nu=resource.getrusage(resource.RUSAGE_CHILDREN)\nopen(os.environ['BENCH_CLAUDE_LOG']+'.git','a').write(f"{time.time()*1000:.0f} {u.ru_utime+u.ru_stime:.4f}\\n")\nsys.exit(r)\n`);
+	chmodSync(git, 0o755);
+
+	const results = new Map<string, object[]>();
+	for (let run = 0; run < Number(process.env.RUNS ?? 3); run++) {
+		for (const [name, executable] of apps) {
+			const data = join(work, `${name}-${run}`);
+			mkdirSync(join(data, 'User'), { recursive: true });
+			writeFileSync(join(data, 'User/settings.json'), JSON.stringify({
+				'claudeCode.claudeProcessWrapper': import.meta.path, 'git.enabled': process.env.GIT !== '0', 'git.path': git,
+				'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'workbench.startupEditor': 'none',
+			}));
+			const result = await measure(executable, data, claude, folder);
+			console.error(name, JSON.stringify(result));
+			results.set(name, [...results.get(name) ?? [], result]);
+		}
+	}
+	console.log('app\tmetric\tmedian\tsamples');
+	for (const [name, runs] of results) {
+		for (const metric of Object.keys(runs[0]).filter(key => typeof (runs[0] as never)[key] === 'number')) {
+			const samples = runs.map(run => (run as Record<string, number>)[metric]);
+			console.log([name, metric, samples.toSorted((a, b) => a - b)[samples.length >> 1], samples.join(' ')].join('\t'));
+		}
+	}
+	console.error(`logs and data folders: ${work}`);
+}
+
+async function measure(executable: string, data: string, claude: string, folder: string) {
+	const extensions = join(data, 'ext');
+	cpSync(claude, join(extensions, claude.split('/').at(-1)!), { recursive: true });
+	// RSCode Slim opens Claude itself.
+	const opener = join(extensions, 'bench.open-claude-1.0.0');
+	mkdirSync(opener);
+	writeFileSync(join(opener, 'package.json'), JSON.stringify({ name: 'open-claude', publisher: 'bench', version: '1.0.0', engines: { vscode: '^1.90.0' }, main: './main.js', activationEvents: ['onStartupFinished'] }));
+	writeFileSync(join(opener, 'main.js'), `const vscode = require('vscode');
+exports.activate = async () => {
+	if (vscode.extensions.getExtension('rscode.rscode-slim')) return;
+	await vscode.extensions.getExtension('anthropic.claude-code').activate();
+	await vscode.commands.executeCommand('claude-vscode.primaryEditor.open');
+};
+`);
+	const log = join(data, 'stream.log');
+	const before = processes();
+	const launched = Date.now();
+	const app = spawn(executable, ['--disable-workspace-trust', '--user-data-dir', data, '--extensions-dir', extensions, '--new-window', folder], { detached: true, stdio: 'ignore', env: { ...process.env, BENCH_CLAUDE_LOG: log } });
+	const marks = () => existsSync(log) ? Object.fromEntries(readFileSync(log, 'utf8').trim().split('\n').map(line => line.split(' ')).map(([mark, at]) => [mark, Number(at)])) : {};
+	const until = async (mark: string) => {
+		for (const deadline = launched + 120_000; !marks()[mark];) {
+			if (Date.now() > deadline) {
+				throw new Error(`${executable}: no ${mark} of the reply after 120 s: is Claude Code signed in? Data: ${data}`);
+			}
+			await sleep(20);
+		}
+	};
+	await sleep(SETTLE * 1000);
+	const settled = processes();
+	const pids = ofApp(app.pid!, before, settled);
+	const memory = byName(pids.map(pid => [settled.get(pid)!.path, footprint(pid)]));
+	const front = spawnSync('lsappinfo', ['info', '-only', 'pid', spawnSync('lsappinfo', ['front'], { encoding: 'utf8' }).stdout.trim()], { encoding: 'utf8' }).stdout.includes(String(app.pid));
+
+	await until('start');
+	const start = processes();
+	if (process.env.CHURN) {
+		const files = spawnSync('git', ['-C', folder, 'ls-files', '*.md'], { encoding: 'utf8' }).stdout.trim().split('\n').slice(0, 200);
+		for (let i = 0; i < STREAM_SECONDS - 1; i++) {
+			appendFileSync(join(folder, files[i * 7 % files.length]), 'x\n');
+			await sleep(1000);
+		}
+	}
+	await until('end');
+	const end = processes();
+	const cpu = byName(ofApp(app.pid!, before, end).map(pid => [end.get(pid)!.path, (end.get(pid)!.cpu - (start.get(pid)?.cpu ?? 0)) / STREAM_SECONDS * 100]));
+	const { start: from, end: to } = marks();
+	const gitCpu = existsSync(`${log}.git`) ? readFileSync(`${log}.git`, 'utf8').trim().split('\n').map(line => line.split(' ').map(Number)).filter(([at]) => at >= from && at <= to + 1000).reduce((sum, [, seconds]) => sum + seconds, 0) : 0;
+
+	// Claude Code's log has local times: `2026-12-16 14:47:45.942 [info] ...`.
+	const logs = join(data, 'logs');
+	const claudeLog = readdirSync(logs, { recursive: true, encoding: 'utf8' }).find(path => path.endsWith('Claude VSCode.log'));
+	const lines = claudeLog ? readFileSync(join(logs, claudeLog), 'utf8') : '';
+	const since = (pattern: string) => {
+		const time = new RegExp(`^(\\S+ \\S+) \\[\\w+\\] .*${pattern}`, 'm').exec(lines)?.[1];
+		return time ? round((new Date(time.replace(' ', 'T')).getTime() - launched) / 1000) : NaN;
+	};
+	const sum = (values: Record<string, number>) => round(Object.values(values).reduce((total, value) => total + value, 0));
+	const result = {
+		page_s: since('Received message from webview'), chat_s: since('"type":"launch_claude"'),
+		chats: pids.filter(pid => settled.get(pid)!.path.endsWith('/claude')).length, memory_mb: sum(memory), front: Number(front),
+		stream_pct: sum(cpu), git_pct: round(gitCpu / STREAM_SECONDS * 100), load: round(loadavg()[0]), memory, cpu,
+	};
+	process.kill(app.pid!, 'SIGTERM');
+	await sleep(5000);
+	for (const pid of ofApp(app.pid!, end, end).filter(pid => processes().get(pid)?.path === end.get(pid)!.path)) {
+		process.kill(pid, 'SIGKILL');
+	}
+	return result;
+}
