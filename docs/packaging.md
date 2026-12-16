@@ -115,6 +115,12 @@ The helper is the app's own executable: `app/src/main.rs` hands `app/src/update/
 
 **Trap:** the feed's platform is `exthost/src/stores/mod.rs::CURRENT_TARGET_PLATFORM`, fixed at compile time: an x64 build under Rosetta stays on the x64 feed. Linux and Windows have no apply path. A found update waits in `AvailableForDownload`, and Download opens `downloadUrl` (the latest release's page) in the browser, else the archive's link (`updateService.linux.ts`). `spawn_helper` on Windows only fails. No feed names the AppImage, the `.deb` or the `.rpm`.
 
+## RSCode Slim
+
+`port/tools/slim-app` cuts a finished macOS package down to a shell for the Claude Code extension and editing a repository, as `native/target/RSCode Slim.app`. It copies `/Applications/RSCode.app` (or the app given), so it needs no compiler, no upstream checkout and no Studio. The header of the script says what stays; `keptWithCode` and `keptThemes` are the lists to change. It has its own names, URL scheme and data folder, `~/.rscode-slim`, so it runs beside RSCode, and no `updateUrl`, so no update replaces it with the full app: run the script again after RSCode updates. Its own built-in extension, written by the script (`slimStart`), sets the defaults and opens Claude as the first tab of a folder's window.
+
+**Trap:** the binary reads `~/.rscode` whatever `dataFolderName` in product.json says (`app/src/main.rs::default_user_data`). The bundle's executable is therefore a script that passes `--user-data-dir` to the binary beside it. A start of that binary without the script uses the data of the full app.
+
 ## Flatpak and Snap previews
 
 After `port/tools/linux/package-linux`, run `port/tools/linux/store-packages native/target/RSCode-linux-x64` on x64 or replace `x64` with `arm64` on arm64. Install `snapd` and `flatpak` on the builder. The script stages one private copy, removes `updateUrl` from its product metadata and writes `.snap` and `.flatpak` beside the archive. Insiders uses the Flatpak beta branch and Snap grade devel. The archive keeps its feed.
@@ -167,6 +173,7 @@ Review the generated Markdown and [versioned SVG](../port/results/releases/v1.15
 - `bun test port/tools/linux/pacman.test.ts` after a change to `port/tools/linux/pacman` or `port/tools/linux/system-files.ts` (it checks `.PKGINFO`, layout, permissions and, when `pacman` is installed, `pacman -Qpi` and `pacman -Qpl`).
 - `bun test port/tools/linux/rpm.test.ts` after a change to `port/tools/linux/rpm`, `port/tools/linux/system-files.ts` or `port/tools/linux/code.spec.template` (it skips where `rpmbuild` is missing, macOS); then install the package with `dnf install` on a clean Fedora (`port/notes.md` milestone 23, "RPM package").
 - `bun test port/tools/linux/deb.test.ts` after a change to `port/tools/linux/deb` or its templates (it skips where `dpkg-deb` is missing, macOS); then install the package on a clean Ubuntu 24.04 and Debian 13 and run `port/tools/linux/smoke` with `APP=/usr/share/rscode/rscode` (`port/notes.md` milestone 23, "Debian package").
+- `bun test port/tools/slim-app.test.ts` after a change to `port/tools/slim-app`.
 - `port/tools/ci/check-licenses` after a new crate, `port/tools/privacy/telemetry-source-check` after a change to what ships.
 
 ## Installer artwork and repository preview

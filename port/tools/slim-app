@@ -1,0 +1,201 @@
+#!/usr/bin/env bun
+// RSCode Slim (macOS): a packaged RSCode cut down to a shell for the Claude Code extension and editing a repository. It
+// keeps syntax colors, themes, Git and the Markdown preview, and leaves out the other built-in extensions with code
+// (language servers, Emmet, debug and task helpers, notebooks, Mermaid, PDF) and the packages only they load.
+// It copies a finished package instead of building one, so it needs no compiler and no upstream checkout, and gives the
+// copy its own names, data folder (~/.rscode-slim) and URL scheme, so it installs and runs beside RSCode.
+//
+//   port/tools/slim-app [<RSCode.app>] [<output folder>]
+//   Defaults: /Applications/RSCode.app, native/target. Env: IDENTITY, the signing identity (unset: ad-hoc).
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+// The built-in extensions with code that stay. Those without code (grammars, snippets) all stay: Claude's diffs use their colors.
+export const keptWithCode = ['git', 'git-base', 'markdown-language-features'];
+// The themes that stay: VS Code's defaults. A removed theme can be installed from the gallery.
+export const keptThemes = ['theme-defaults', 'theme-modern-icons', 'theme-seti'];
+
+const names = {
+	nameShort: 'RSCode Slim',
+	nameLong: 'RSCode Slim',
+	applicationName: 'rscode-slim',
+	dataFolderName: '.rscode-slim',
+	darwinBundleIdentifier: 'com.rokartur.rscode.slim',
+	urlProtocol: 'rscode-slim',
+};
+
+// Defaults, not policies: the user's settings.json still wins.
+const defaults = {
+	'workbench.startupEditor': 'none',
+	// Claude opens in the editor area (slimStart), so a second chat beside it would only cost another web page and process.
+	'workbench.secondarySideBar.defaultVisibility': 'hidden',
+	'workbench.tips.enabled': false,
+	'extensions.ignoreRecommendations': true,
+	'editor.minimap.enabled': false,
+	'testing.gutterEnabled': false,
+	'debug.showInStatusBar': 'never',
+	'chat.disableAIFeatures': true,
+};
+
+// The binary reads `~/.rscode` whatever product.json `dataFolderName` says (app/src/main.rs `default_user_data`), so the
+// bundle's executable is this script, which names the slim folder unless the command line names one. `exec` keeps the
+// process macOS launched. The CLI (bin/code) passes its cli.js first, where the binary looks for it.
+export const launcher = `#!/bin/sh
+real="$(dirname "$0")/rscode-slim"
+for arg; do
+	case "$arg" in --user-data-dir | --user-data-dir=*) exec "$real" "$@" ;; esac
+done
+data="$HOME/${names.dataFolderName}"
+if [ -n "$ELECTRON_RUN_AS_NODE" ] && [ $# -gt 0 ]; then
+	cli=$1
+	shift
+	exec "$real" "$cli" --user-data-dir "$data" "$@"
+fi
+exec "$real" --user-data-dir "$data" "$@"
+`;
+
+// The slim extension's code: Claude opens as the first tab of a folder's window, in place of the empty editor area. A
+// window that restored tabs, or was given a file, keeps them. The first start of a profile also takes Run and Debug and
+// Extensions off the activity bar; its context menu and the View menu bring them back.
+export const slimStart = `const vscode = require('vscode');
+
+exports.activate = async context => {
+	if (!context.globalState.get('activityBarTrimmed')) {
+		await context.globalState.update('activityBarTrimmed', true);
+		for (const view of ['workbench.view.debug', 'workbench.view.extensions']) {
+			await vscode.commands.executeCommand('show.toggleCompositePinned', view);
+		}
+	}
+	const openClaude = async () => {
+		const claude = vscode.extensions.getExtension('anthropic.claude-code');
+		if (claude && vscode.workspace.workspaceFolders && vscode.window.tabGroups.all.every(group => group.tabs.length === 0)) {
+			await claude.activate();
+			await vscode.commands.executeCommand('claude-vscode.primaryEditor.open');
+		}
+		return claude !== undefined;
+	};
+	// Claude Code comes later when it is installed in this window, or when trusting the folder enables it after this one.
+	if (!await openClaude()) {
+		const waiting = vscode.extensions.onDidChange(async () => {
+			if (vscode.extensions.getExtension('anthropic.claude-code')) {
+				waiting.dispose();
+				await openClaude();
+			}
+		});
+		context.subscriptions.push(waiting);
+	}
+};
+`;
+
+export function keepsExtension(name: string, manifest: { main?: string; contributes?: { themes?: unknown[]; iconThemes?: unknown[] } }): boolean {
+	if (manifest.main !== undefined) {
+		return keptWithCode.includes(name);
+	}
+	return manifest.contributes?.themes === undefined && manifest.contributes?.iconThemes === undefined || keptThemes.includes(name);
+}
+
+/** The links of a node_modules folder, those under a scope (`@vscode/x`) included. */
+function links(nodeModules: string): string[] {
+	if (!existsSync(nodeModules)) {
+		return [];
+	}
+	return readdirSync(nodeModules).filter(name => name !== '.pnpm').flatMap(name => {
+		const path = join(nodeModules, name);
+		return name.startsWith('@') && !lstatSync(path).isSymbolicLink() ? readdirSync(path).map(inner => join(path, inner)) : [path];
+	}).filter(path => lstatSync(path).isSymbolicLink() && existsSync(path));
+}
+
+/** The .pnpm entries of `app` that its own node_modules and its extensions' reach through links, transitively. */
+export function reachableEntries(app: string): Set<string> {
+	const store = join(realpathSync(app), 'node_modules/.pnpm');
+	const reached = new Set<string>();
+	// A built-in's packages are linked from its own node_modules and from its direct subfolders' (port/tools/shipped-files.ts packageDirs).
+	const extensions = join(app, 'extensions');
+	const folders = (dir: string) => readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory() && entry.name !== 'node_modules').map(entry => join(dir, entry.name));
+	const owners = [app, extensions, ...folders(extensions).flatMap(extension => [extension, ...folders(extension)])];
+	const pending = owners.flatMap(owner => links(join(owner, 'node_modules')));
+	while (pending.length > 0) {
+		const target = realpathSync(pending.pop()!);
+		if (!target.startsWith(`${store}/`)) {
+			continue;
+		}
+		const entry = target.slice(store.length + 1).split('/')[0];
+		if (!reached.has(entry)) {
+			reached.add(entry);
+			pending.push(...links(join(store, entry, 'node_modules')));
+		}
+	}
+	return reached;
+}
+
+/** Removes what RSCode Slim leaves out of the app folder of a package. */
+export async function slimAppFolder(app: string) {
+	const extensions = join(app, 'extensions');
+	for (const name of readdirSync(extensions)) {
+		const manifest = join(extensions, name, 'package.json');
+		// extensions/node_modules holds TypeScript for typescript-language-features only.
+		if (name === 'node_modules' || existsSync(manifest) && !keepsExtension(name, JSON.parse(readFileSync(manifest, 'utf8')))) {
+			rmSync(join(extensions, name), { recursive: true });
+		}
+	}
+	for (const name of keptWithCode) {
+		if (!existsSync(join(extensions, name, 'package.json'))) {
+			throw new Error(`the package has no built-in extension ${name}`);
+		}
+	}
+	const reached = reachableEntries(app);
+	const store = join(app, 'node_modules/.pnpm');
+	for (const entry of readdirSync(store).filter(entry => !reached.has(entry))) {
+		rmSync(join(store, entry), { recursive: true });
+	}
+	mkdirSync(join(extensions, 'rscode-slim'));
+	writeFileSync(join(extensions, 'rscode-slim/package.json'), JSON.stringify({
+		name: 'rscode-slim', displayName: 'RSCode Slim', publisher: 'rscode', version: '1.0.0', engines: { vscode: '*' },
+		main: './main.js', activationEvents: ['onStartupFinished'],
+		contributes: { configurationDefaults: defaults },
+	}, null, '\t'));
+	writeFileSync(join(extensions, 'rscode-slim/main.js'), slimStart);
+	const product = JSON.parse(readFileSync(join(app, 'product.json'), 'utf8'));
+	// Without `updateUrl` the update service is off: an update would replace the slim app with the full one.
+	delete product.updateUrl;
+	writeFileSync(join(app, 'product.json'), JSON.stringify({ ...product, ...names }, null, '\t'));
+}
+
+if (import.meta.main) {
+	const source = resolve(process.argv[2] ?? '/Applications/RSCode.app');
+	const out = join(resolve(process.argv[3] ?? join(import.meta.dir, '../../native/target')), 'RSCode Slim.app');
+	if (!existsSync(join(source, 'Contents/Resources/app/product.json'))) {
+		throw new Error(`${source} is not a packaged RSCode`);
+	}
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(join(out, '..'), { recursive: true });
+	cpSync(source, out, { recursive: true, verbatimSymlinks: true });
+	const contents = join(out, 'Contents');
+	const app = join(contents, 'Resources/app');
+	await slimAppFolder(app);
+
+	const plist = join(contents, 'Info.plist');
+	for (const [key, value] of [['CFBundleName', names.nameShort], ['CFBundleDisplayName', names.nameLong], ['CFBundleIdentifier', names.darwinBundleIdentifier]]) {
+		await Bun.$`plutil -replace ${key} -string ${value} ${plist}`;
+	}
+	await Bun.$`plutil -replace CFBundleURLTypes -json ${JSON.stringify([{ CFBundleTypeRole: 'Viewer', CFBundleURLName: names.nameLong, CFBundleURLSchemes: [names.urlProtocol] }])} ${plist}`;
+
+	// The edits broke the seal. The binary and the bundle keep the entitlements the source was signed with
+	// (port/tools/package-app); stripping the local symbols takes their names out of crash reports.
+	const binary = join(contents, 'MacOS/rscode-slim');
+	renameSync(join(contents, 'MacOS/rscode'), binary);
+	writeFileSync(join(contents, 'MacOS/rscode'), launcher, { mode: 0o755 });
+	const entitlements = join(tmpdir(), `rscode-slim-${process.pid}.entitlements`);
+	await Bun.$`codesign -d --entitlements ${entitlements} --xml ${source}`.quiet();
+	await Bun.$`strip -x ${binary}`.quiet();
+	const identity = process.env.IDENTITY ?? '-';
+	const timestamp = identity === '-' ? '--timestamp=none' : '--timestamp';
+	for (const path of [binary, out]) {
+		await Bun.$`codesign --force ${timestamp} --options runtime --sign ${identity} --entitlements ${entitlements} ${path}`.quiet();
+	}
+	rmSync(entitlements);
+	await Bun.$`codesign --verify --deep --strict ${out}`;
+	const size = async (path: string) => (await Bun.$`du -sm ${path}`.text()).split('\t')[0];
+	console.log(`${out}: ${await size(out)} MB, from ${await size(source)} MB`);
+}
