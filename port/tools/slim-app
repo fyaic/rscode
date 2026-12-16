@@ -30,6 +30,8 @@ const defaults = {
 	'workbench.startupEditor': 'none',
 	// Claude opens in the editor area (slimStart), so a second chat beside it would only cost another web page and process.
 	'workbench.secondarySideBar.defaultVisibility': 'hidden',
+	// A row of icons over the side bar instead of a column of their own.
+	'workbench.activityBar.location': 'top',
 	'workbench.tips.enabled': false,
 	'extensions.ignoreRecommendations': true,
 	'editor.minimap.enabled': false,
@@ -148,6 +150,10 @@ export async function slimAppFolder(app: string) {
 	const store = join(app, 'node_modules/.pnpm');
 	for (const entry of readdirSync(store).filter(entry => !reached.has(entry))) {
 		rmSync(join(store, entry), { recursive: true });
+	}
+	// Source maps and type declarations: no runtime loads them.
+	for (const file of new Bun.Glob('**/*.{map,d.ts,d.mts,d.cts}').scanSync({ cwd: store, dot: true })) {
+		rmSync(join(store, file));
 	}
 	mkdirSync(join(extensions, 'rscode-slim'));
 	writeFileSync(join(extensions, 'rscode-slim/package.json'), JSON.stringify({

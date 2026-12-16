@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { keepsExtension, launcher, slimAppFolder, slimStart } from './slim-app';
@@ -32,12 +32,15 @@ test('keeps every package a kept extension or the host reaches and removes the o
 	link('extensions/markdown-language-features/server/node_modules/markdown-it', 'markdown-it');
 	link('extensions/emmet/node_modules/@emmetio/css-parser', '@emmetio/css-parser');
 	link('extensions/node_modules/typescript', 'typescript');
+	for (const file of ['index.js', 'index.js.map', 'index.d.ts']) {
+		write(`node_modules/.pnpm/which@1.0.0/node_modules/which/${file}`, '');
+	}
 
 	await slimAppFolder(app);
 
 	expect(readdirSync(join(app, 'extensions')).sort()).toEqual(['git', 'git-base', 'markdown-language-features', 'rscode-slim', 'rust']);
 	expect(readdirSync(join(app, 'node_modules/.pnpm')).sort()).toEqual(['@vscode+spdlog@1.0.0', 'isexe@1.0.0', 'markdown-it@1.0.0', 'which@1.0.0']);
-	expect(existsSync(join(app, 'extensions/git/node_modules/which'))).toBe(true);
+	expect(readdirSync(join(app, 'extensions/git/node_modules/which'))).toEqual(['index.js']);
 	const product = JSON.parse(readFileSync(join(app, 'product.json'), 'utf8'));
 	expect(product).toMatchObject({ nameShort: 'RSCode Slim', dataFolderName: '.rscode-slim', version: '1.0.0' });
 	expect(product.updateUrl).toBeUndefined();
