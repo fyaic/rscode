@@ -119,6 +119,47 @@ The helper is the app's own executable: `app/src/main.rs` hands `app/src/update/
 
 `port/tools/slim-app` cuts a finished macOS package down to a shell for the Claude Code extension and editing a repository, as `native/target/RSCode Slim.app`. It copies `/Applications/RSCode.app` (or the app given), so it needs no compiler, no upstream checkout and no Studio. The header of the script says what stays; `keptWithCode` and `keptThemes` are the lists to change. It has its own names, URL scheme and data folder, `~/.rscode-slim`, so it runs beside RSCode, and no `updateUrl`, so no update replaces it with the full app: run the script again after RSCode updates. Its own built-in extension, written by the script (`slimManifest`, `slimStart`), sets the defaults, puts the side bar's views and the gear in the title bar in place of the activity bar, and opens Claude as the first tab of a folder's window. Git integration is off by default, as Claude runs `git` itself; `git.enabled` brings it and the Source Control button back. It also registers `slim.tabsInTitleBar`, with which `app/src/workbench/title_bar_style.rs::tabs_in_title_bar` draws the tabs in the title bar in place of the command center, `slim.hiddenEditorActions`, the editor title's buttons to leave out, and `slim.openSideBar`, without which a folder first opens with the side bar closed; a package whose binary predates them needs `BINARY=native/target/release/rscode`.
 
+### Build and install RSCode Slim
+
+On an Apple silicon Mac with Xcode, [rustup](https://rustup.rs), [Bun](https://bun.sh) 1.4.5 and [Zig](https://ziglang.org) 0.17, and the [RSCode release](https://github.com/rokartur/rscode/releases) of the checkout's version in `/Applications`. Run everything from the root of the checkout.
+
+1. Get VS Code's sources, which the build reads. They need no install or compile step here, as the JavaScript comes from the RSCode release.
+
+   ```sh
+   git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream
+   ```
+
+2. Build the binary. `runtime_shaders` compiles the Metal shaders when the app starts, so Xcode's Metal Toolchain component is not needed.
+
+   ```sh
+   (cd native && cargo build --release --locked -p app --features gpui_platform/runtime_shaders)
+   ```
+
+3. Make the app, `native/target/RSCode Slim.app`, signed ad hoc.
+
+   ```sh
+   BINARY=native/target/release/rscode port/tools/slim-app
+   ```
+
+4. Quit RSCode Slim if it runs, and put the new app in place of the old one.
+
+   ```sh
+   mkdir -p ~/Applications
+   rm -rf ~/Applications/"RSCode Slim.app"
+   mv native/target/"RSCode Slim.app" ~/Applications/
+   ```
+
+5. The first time, install the Claude Code extension, then open a folder.
+
+   ```sh
+   ~/Applications/"RSCode Slim.app"/Contents/Resources/app/bin/code --install-extension anthropic.claude-code
+   open -a ~/Applications/"RSCode Slim.app" <folder>
+   ```
+
+To update, install the new RSCode release, update the checkout to the same version and repeat steps 2 to 4; step 1 again when the VS Code version changes. Settings, extensions and sessions are in `~/.rscode-slim` and stay.
+
+### Traps of RSCode Slim
+
 **Trap:** the binary reads `~/.rscode` whatever `dataFolderName` in product.json says (`app/src/main.rs::default_user_data`). The bundle's executable is therefore a script that passes `--user-data-dir` to the binary beside it. A start of that binary without the script uses the data of the full app.
 
 ## Flatpak and Snap previews
