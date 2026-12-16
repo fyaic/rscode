@@ -121,27 +121,44 @@ The helper is the app's own executable: `app/src/main.rs` hands `app/src/update/
 
 ### Build and install RSCode Slim
 
-On an Apple silicon Mac with Xcode, [rustup](https://rustup.rs), [Bun](https://bun.sh) 1.4.5 and [Zig](https://ziglang.org) 0.17, and the [RSCode release](https://github.com/rokartur/rscode/releases) of the checkout's version in `/Applications`. Run everything from the root of the checkout.
+On an Apple silicon Mac with Xcode, [Bun](https://bun.sh) and the [RSCode release](https://github.com/rokartur/rscode/releases) of the checkout's version in `/Applications`. Run everything from the root of the checkout, in one terminal.
 
-1. Get VS Code's sources, which the build reads. They need no install or compile step here, as the JavaScript comes from the RSCode release.
+1. Get the toolchain: [rustup](https://rustup.rs), which installs the Rust version of `native/rust-toolchain.toml` at the first `cargo` command, and [Zig](https://ziglang.org/download/) 0.17.1.
+
+   ```sh
+   brew install rustup zig
+   export PATH="$(brew --prefix rustup)/bin:$PATH"
+   (cd native && cargo --version)
+   zig version
+   ```
+
+   **Trap:** the `cargo` of Homebrew's `rust` ignores `rust-toolchain.toml`. `cargo --version` must print the version that file names; if it does not, rustup is not first on `PATH`.
+
+2. Get VS Code's sources, which the build reads. They need no install or compile step here, as the JavaScript comes from the RSCode release.
 
    ```sh
    git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream
    ```
 
-2. Build the binary. `runtime_shaders` compiles the Metal shaders when the app starts, so Xcode's Metal Toolchain component is not needed.
+3. Fill Zig's cache with the terminal's packages. On an empty cache Zig 0.17.1 crashes when it fetches them itself.
+
+   ```sh
+   port/tools/fetch-ghostty-zig-packages
+   ```
+
+4. Build the binary. `runtime_shaders` compiles the Metal shaders when the app starts, so Xcode's Metal Toolchain component is not needed.
 
    ```sh
    (cd native && cargo build --release --locked -p app --features gpui_platform/runtime_shaders)
    ```
 
-3. Make the app, `native/target/RSCode Slim.app`, signed ad hoc.
+5. Make the app, `native/target/RSCode Slim.app`, signed ad hoc.
 
    ```sh
    BINARY=native/target/release/rscode port/tools/slim-app
    ```
 
-4. Quit RSCode Slim if it runs, and put the new app in place of the old one.
+6. Quit RSCode Slim if it runs, and put the new app in place of the old one.
 
    ```sh
    mkdir -p ~/Applications
@@ -149,14 +166,14 @@ On an Apple silicon Mac with Xcode, [rustup](https://rustup.rs), [Bun](https://b
    mv native/target/"RSCode Slim.app" ~/Applications/
    ```
 
-5. The first time, install the Claude Code extension, then open a folder.
+7. The first time, install the Claude Code extension, then open a folder.
 
    ```sh
    ~/Applications/"RSCode Slim.app"/Contents/Resources/app/bin/code --install-extension anthropic.claude-code
    open -a ~/Applications/"RSCode Slim.app" <folder>
    ```
 
-To update, install the new RSCode release, update the checkout to the same version and repeat steps 2 to 4; step 1 again when the VS Code version changes. Settings, extensions and sessions are in `~/.rscode-slim` and stay.
+To update, install the new RSCode release, update the checkout to the same version and repeat steps 3 to 6; step 2 again when the VS Code version changes. Settings, extensions and sessions are in `~/.rscode-slim` and stay.
 
 The decisions are in `port/notes.md`, "RSCode Slim", and the measurements in `port/results/slim.md`.
 
