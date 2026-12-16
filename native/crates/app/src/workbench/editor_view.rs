@@ -106,7 +106,9 @@ impl Workbench {
         let editor = self.editors.pane_editor().expect("text editor part is drawn only with an editor open");
         if !self.editor_groups.drawing_inactive {
             self.schedule_unusual_line_terminators_check(editor, window, cx);
-            self.forget_action_bar_items(TAB_ACTIONS);
+            if !self.tabs_in_title_bar() {
+                self.forget_action_bar_items(TAB_ACTIONS);
+            }
             self.forget_action_bar_items(EDITOR_ACTIONS);
         }
         // A compact part has NoEditorTabsControl as `showTabs: none` has.
@@ -275,6 +277,13 @@ impl Workbench {
         div().flex_none().flex().flex_col().child(self.clip_to_part_corners(upper)).child(lower)
     }
 
+    /// The drawn group's tabs for the title bar (`tabs_in_title_bar`): pills, as no editor joins them there.
+    pub(super) fn title_bar_tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        self.forget_action_bar_items(TAB_ACTIONS);
+        let count = self.editors.editors.len();
+        (count > 0).then(|| div().h(px(TAB_STRIP_HEIGHT)).flex_1().min_w_0().flex().cursor_pointer().child(self.tab_bar_tabs(0..count, false, TAB_STRIP_HEIGHT, window, cx)))
+    }
+
     /// editorGroupView.ts `titleHeight.offset`: the height of the title's tabs, without the breadcrumbs under them.
     fn editor_title_offset(&self, show_tabs: &str) -> f32 {
         match show_tabs {
@@ -364,7 +373,7 @@ impl Workbench {
     /// editor.contribution.ts: without tabs (`!editorTabsVisible`) the title closes the active editor, `close-dirty`
     /// while it is dirty, and unpins a sticky one (`pinned`, `pinned-dirty`).
     fn editor_title_close_action(&self, icon_color: gpui::Rgba, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
-        if self.editor_show_tabs() == "multiple" || self.drawing_compact_part() {
+        if self.editor_show_tabs() == "multiple" || self.tabs_in_title_bar() || self.drawing_compact_part() {
             return None;
         }
         let index = self.editors.active_index()?;
@@ -501,8 +510,10 @@ impl Workbench {
         let mut navigation: Vec<_> = self.menus.iter().filter(|item| item.menu == crate::menus::MenuId::EditorTitle && item.group == "navigation" && item.when.as_ref().is_none_or(|when| when.evaluate(context))).collect();
         // `MenuInfo.compareMenuItems`: equal orders sort by title (the stable sort by order below keeps it).
         navigation.sort_by(|a, b| crate::command_palette::locale_compare(&a.title, &b.title));
+        let hidden = self.hidden_editor_actions();
         for item in navigation {
             match &item.entry {
+                crate::menus::Entry::Command { id, .. } if hidden.contains(id) => {}
                 crate::menus::Entry::Command { id, toggled, .. } => {
                     // menuEntryActionViewItem.ts: a checked item shows its toggled title and icon, on `actionBar.toggledBackground`.
                     let toggled = toggled.as_ref().filter(|toggled| toggled.condition.evaluate(context));
@@ -511,6 +522,8 @@ impl Workbench {
                     let icon = toggled_icon.as_ref().or(self.command_icons.get(id));
                     let toggled_background = self.theme.color("actionBar.toggledBackground").unwrap_or(self.color("inputOption.activeBackground"));
                     let button = self.command_button_with_icon(id, icon, title, resource.clone(), foreground, cx).when(toggled.is_some(), |button| button.bg(toggled_background));
+                    let selector = format!("editor-title-action-{id}");
+                    let button = button.debug_selector(move || selector);
                     actions.push((item.order, self.title_action(bar, &actions.len().to_string(), button, cx)));
                 }
                 // layoutActions.ts: the only workbench submenu here, with its `Codicon.gear` icon.
@@ -542,7 +555,7 @@ impl Workbench {
     /// modernUI.contribution.ts `useConnectedEditorTabs`: `workbench.experimental.modernUIEditorTabStyle` is `connected`,
     /// else the tabs are tabs.css pills.
     pub(super) fn connected_editor_tabs(&self) -> bool {
-        self.setting("workbench.experimental.modernUIEditorTabStyle") == "connected" && !self.legacy_tab_sizing()
+        self.setting("workbench.experimental.modernUIEditorTabStyle") == "connected" && !self.legacy_tab_sizing() && !self.tabs_in_title_bar()
     }
 
     /// multieditortabscontrol.css supplies the Legacy sizing rules. Modern tabs.css overrides
@@ -564,7 +577,7 @@ impl Workbench {
     /// other tabs in the group.
     fn two_tab_bars(&self) -> bool {
         let sticky_count = self.editors.sticky_count();
-        sticky_count > 0 && sticky_count < self.editors.editors.len() && self.setting("workbench.editor.pinnedTabsOnSeparateRow") == json!(true)
+        !self.tabs_in_title_bar() && sticky_count > 0 && sticky_count < self.editors.editors.len() && self.setting("workbench.editor.pinnedTabsOnSeparateRow") == json!(true)
     }
 
     fn pill_tab_strip_background(&self) -> Rgba {
@@ -926,7 +939,8 @@ impl Workbench {
             _ => div().h_full().flex_none(),
         };
         if !active || pill {
-            return slot().relative().child(tab).children(drop_line);
+            // In the title bar a press on a tab must not reach the bar, which would move the window.
+            return slot().relative().when(self.tabs_in_title_bar(), |slot| slot.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())).child(tab).children(drop_line);
         }
         // connectedEditorTabs.css: an active tab in the upper bar is not connected to the editor, only a 24px fill inset 2px.
         // multiEditorTabsControl.ts `--tab-border-bottom-color`: the theme's active border, the connected surface where it

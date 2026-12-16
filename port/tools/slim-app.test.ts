@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { keepsExtension, launcher, slimAppFolder, slimManifest, slimStart } from './slim-app';
+import { keepsExtension, launcher, slimAppFolder, slimManifest, slimStart, unloaded } from './slim-app';
 
 const app = mkdtempSync(join(tmpdir(), 'slim-app-test-'));
 afterAll(() => rmSync(app, { recursive: true }));
@@ -32,6 +32,7 @@ test('keeps every package a kept extension or the host reaches and removes the o
 	link('extensions/markdown-language-features/server/node_modules/markdown-it', 'markdown-it');
 	link('extensions/emmet/node_modules/@emmetio/css-parser', '@emmetio/css-parser');
 	link('extensions/node_modules/typescript', 'typescript');
+	link('node_modules/.pnpm/isexe@1.0.0/node_modules/which', 'which');
 	for (const file of ['index.js', 'index.js.map', 'index.d.ts']) {
 		write(`node_modules/.pnpm/which@1.0.0/node_modules/which/${file}`, '');
 	}
@@ -51,7 +52,15 @@ test('keeps grammars and the default themes, and code only by name', () => {
 	expect(keepsExtension('theme-defaults', { contributes: { themes: [{}] } })).toBe(true);
 	expect(keepsExtension('theme-red', { contributes: { themes: [{}] } })).toBe(false);
 	expect(keepsExtension('git', { main: './out/main' })).toBe(true);
+	expect(keepsExtension('language-pack-vi', {})).toBe(false);
 	expect(keepsExtension('typescript-language-features', { main: './out/extension' })).toBe(false);
+});
+
+test('the package files nothing loads go, and licenses and what the app reads stay', () => {
+	const codicons = '@vscode+codicons@1/node_modules/@vscode/codicons';
+	const gone = ['a@1/node_modules/a/src/index.ts', 'a@1/node_modules/a/README.md', `${codicons}/dist/icons/add.svg`, 'highlight.js@1/node_modules/highlight.js/es/core.js'];
+	const kept = ['a@1/node_modules/a/src/index.js', 'a@1/node_modules/a/LICENSE.md', 'a@1/node_modules/a/build/Release/a.node', `${codicons}/src/icons/add.svg`, `${codicons}/src/template/mapping.json`, 'highlight.js@1/node_modules/highlight.js/lib/core.js'];
+	expect([...gone, ...kept].filter(unloaded)).toEqual(gone);
 });
 
 test('the launcher keeps the app out of the ~/.rscode folder of the full one, and a given folder wins', () => {

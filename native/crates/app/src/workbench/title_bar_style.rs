@@ -7,7 +7,7 @@ mod tests;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{AnyWindowHandle, CursorStyle, Decorations, DispatchPhase, Div, InteractiveElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ResizeEdge, Styled, Window, WindowDecorations, div, px};
+use gpui::{AnyWindowHandle, Context, CursorStyle, Decorations, DispatchPhase, Div, InteractiveElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ResizeEdge, Styled, Window, WindowDecorations, div, px};
 
 /// A frameless window's resize border (titlebarpart.css `.resizer`, 4px, and Electron's resize border on the other
 /// edges) and its corners.
@@ -114,7 +114,42 @@ pub fn drag_region(bar: Div, press: &TitleBarPress) -> Div {
     })
 }
 
+/// RSCode Slim (docs/packaging.md): its extension registers these settings, so in RSCode they are never set.
+const TABS_IN_TITLE_BAR: &str = "slim.tabsInTitleBar";
+const HIDDEN_EDITOR_ACTIONS: &str = "slim.hiddenEditorActions";
+/// Where the title bar's tabs start: after macOS's window buttons, which full screen hides.
+const WINDOW_BUTTONS_WIDTH: f32 = 80.;
+
 impl super::Workbench {
+    /// Whether the window's title bar has the drawn group's tabs, in place of the command center: in the main part while
+    /// it has one group. Split groups keep their tabs above their editors, and so does zen mode (`zenMode.showTabs`).
+    pub(super) fn tabs_in_title_bar(&self) -> bool {
+        use super::editor_groups::MAIN_PART;
+        self.setting(TABS_IN_TITLE_BAR) == true && !self.zen_mode.active && self.part_of_group(self.editors.id) == Some(MAIN_PART) && self.part_groups(MAIN_PART).len() == 1
+    }
+
+    /// The commands whose buttons the editor title leaves out, where upstream has the toolbar's Hide entry.
+    pub(super) fn hidden_editor_actions(&self) -> Vec<String> {
+        serde_json::from_value(self.setting(HIDDEN_EDITOR_ACTIONS)).unwrap_or_default()
+    }
+
+    /// The title bar's one row with the tabs: they take the width `actions` leaves. A press beside them reaches
+    /// the bar, which moves the window.
+    pub(super) fn title_bar_tab_row(&self, actions: Div, opacity: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+        let start = if cfg!(target_os = "macos") && !window.is_fullscreen() { WINDOW_BUTTONS_WIDTH } else { 8. };
+        let tabs = div()
+            .debug_selector(|| "title-bar-tabs".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .opacity(opacity)
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .children(self.title_bar_tabs(window, cx));
+        div().absolute().inset_0().pl(px(start)).pr(px(12.)).flex().items_center().gap(px(8.)).child(tabs).child(actions.flex_none())
+    }
+
     /// window.ts `hasNativeMenu` off macOS (`hasNativeContextMenu`): the menu of a `native` title bar, unless
     /// `window.menuStyle` is `custom`. The port draws it as a row under the desktop's title bar (`native_menu_bar`).
     pub(super) fn has_native_menu(&self) -> bool {

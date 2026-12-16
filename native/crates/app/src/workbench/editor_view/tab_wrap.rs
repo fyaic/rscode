@@ -105,6 +105,9 @@ impl Workbench {
     }
 
     pub(in crate::workbench) fn wraps_tabs(&self) -> bool {
+        if self.tabs_in_title_bar() {
+            return false;
+        }
         self.setting("workbench.editor.wrapTabs") == serde_json::json!(true)
     }
 

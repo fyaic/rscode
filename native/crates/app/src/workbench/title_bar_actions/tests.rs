@@ -384,3 +384,61 @@ fn the_command_center_clears_the_menu_bar_in_a_narrow_window(cx: &mut TestAppCon
     assert!(center.right() <= px(760.), "center {center:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// RSCode Slim's `slim.tabsInTitleBar`: the only group's tabs are in the title bar, where a press on one opens it and a
+/// press beside them moves the window; split groups have their tabs above their editors. `slim.hiddenEditorActions`
+/// leaves a button out.
+#[gpui::test]
+fn the_tabs_of_a_single_group_are_in_the_title_bar_with_the_slim_setting(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-title-bar-tabs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    let files = ["a.txt", "b.txt"].map(|name| dir.join(name));
+    for file in &files {
+        std::fs::write(file, "hello").unwrap();
+    }
+    let properties = json!({ "slim.tabsInTitleBar": { "type": "boolean", "default": true }, "slim.hiddenEditorActions": { "type": "array", "default": ["port.hidden"] } });
+    let slim = json!({ "contributes": { "configuration": { "properties": properties } } });
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[("rscode.rscode-slim", &slim)]), dir.join("User"), None)));
+    let (workbench, cx) = cx.add_window_view(|window, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx);
+        for file in &files {
+            workbench.open_file(file.clone(), true, window, cx);
+        }
+        for id in ["port.shown", "port.hidden"] {
+            let entry = Entry::Command { id: id.into(), precondition: None, toggled: None, alt: None };
+            workbench.menus.push(MenuItem { menu: MenuId::EditorTitle, entry, title: id.into(), group: "navigation".into(), order: 1., when: None });
+        }
+        workbench
+    });
+    cx.run_until_parked();
+    let active = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.active_index());
+    let tab = |index: usize, cx: &mut VisualTestContext| cx.debug_bounds(["editor-tab-0", "editor-tab-1"][index]).expect("the tab is drawn");
+
+    let title_bar = cx.debug_bounds("titlebar").unwrap();
+    assert!(title_bar.contains(&tab(0, cx).center()) && title_bar.contains(&tab(1, cx).center()));
+    assert!(cx.debug_bounds("editor-tab-strip").is_none());
+    assert!(cx.debug_bounds("command-center-label").is_none());
+    assert!(title_bar.contains(&cx.debug_bounds("editor-title-action-port.shown").expect("the editor actions are in the title bar").center()));
+    assert!(cx.debug_bounds("editor-title-action-port.hidden").is_none());
+
+    assert_eq!(active(cx), Some(1));
+    let first = tab(0, cx).center();
+    cx.simulate_click(first, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(active(cx), Some(0));
+    assert_eq!(cx.window_requests(), []);
+
+    if !cfg!(target_os = "linux") {
+        press(point(tab(1, cx).right() + px(40.), first.y), 1, cx);
+        assert_eq!(cx.window_requests(), [gpui::TestWindowRequest::Move]);
+    }
+
+    workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("workbench.action.splitEditor", Vec::new(), window, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("title-bar-tabs").is_none());
+    assert!(cx.debug_bounds("editor-tab-strip").is_some());
+}

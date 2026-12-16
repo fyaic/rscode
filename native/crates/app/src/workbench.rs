@@ -1775,12 +1775,16 @@ impl Workbench {
             let more = self.editor_title_more_button(foreground, true, cx);
             actions.push(title_item(actions_bar, "more", more, cx));
         }
+        let tabs = !auxiliary && self.tabs_in_title_bar();
         let right = div()
-            .flex_grow(1.)
-            .flex_basis(px(0.))
-            .pt(px(7.5 - lift))
-            // On Windows and in a frameless Linux window the toolbar ends at the window controls.
-            .pr(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. }))
+            .when(!tabs, |right| {
+                right
+                    .flex_grow(1.)
+                    .flex_basis(px(0.))
+                    .pt(px(7.5 - lift))
+                    // On Windows and in a frameless Linux window the toolbar ends at the window controls.
+                    .pr(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. }))
+            })
             .opacity(opacity)
             .flex()
             .justify_end()
@@ -1805,14 +1809,20 @@ impl Workbench {
             .flex()
             .when_some(background, |bar, background| bar.bg(background))
             .when_some(border, |bar, border| bar.border_b_1().border_color(border))
-            // titlebarPart.ts `createContentArea` off macOS: the app icon and the custom menu bar (`title_bar_left`)
-            // in the growing left area; on macOS an empty area of the same weight keeps the center centered.
-            .map(|bar| match OS != Os::Macintosh {
-                true => bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),
-                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),
+            .map(|bar| match tabs {
+                // RSCode Slim: the tab row spans the bar; the menu bar off macOS sits over its start.
+                true => bar
+                    .child(self.title_bar_tab_row(right, opacity, window, cx))
+                    .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).absolute().left_0().top_0().h_full().opacity(opacity))),
+                // titlebarPart.ts `createContentArea` off macOS: the app icon and the custom menu bar (`title_bar_left`)
+                // in the growing left area; on macOS an empty area of the same weight keeps the center centered.
+                false => match OS != Os::Macintosh {
+                    true => bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),
+                    false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),
+                }
+                .child(center)
+                .child(right),
             })
-            .child(center)
-            .child(right)
             // titlebarPart.ts on Windows: the window controls at the right, and the rest of the bar Windows' caption,
             // which moves, snaps and maximizes the window.
             .when(OS == Os::Windows, |bar| {

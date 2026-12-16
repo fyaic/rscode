@@ -6,7 +6,8 @@
 // copy its own names, data folder (~/.rscode-slim) and URL scheme, so it installs and runs beside RSCode.
 //
 //   port/tools/slim-app [<RSCode.app>] [<output folder>]
-//   Defaults: /Applications/RSCode.app, native/target. Env: IDENTITY, the signing identity (unset: ad-hoc).
+//   Defaults: /Applications/RSCode.app, native/target. Env: IDENTITY, the signing identity (unset: ad-hoc); BINARY, an
+//   `app` build to put in place of the package's. The tabs are in the title bar only with a build that has `tabs_in_title_bar`.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -32,6 +33,7 @@ const defaults = {
 	'workbench.secondarySideBar.defaultVisibility': 'hidden',
 	// The title bar has the icons (slimManifest).
 	'workbench.activityBar.location': 'hidden',
+	'workbench.statusBar.visible': false,
 	'workbench.tips.enabled': false,
 	'extensions.ignoreRecommendations': true,
 	'editor.minimap.enabled': false,
@@ -88,6 +90,15 @@ export const slimManifest = {
 	enabledApiProposals: ['contribTitleBar'],
 	contributes: {
 		configurationDefaults: defaults,
+		configuration: {
+			title: 'RSCode Slim',
+			properties: {
+				// The app reads it (app/src/workbench/title_bar_style.rs `tabs_in_title_bar`).
+				'slim.tabsInTitleBar': { type: 'boolean', default: true, description: 'Show the editor tabs in the title bar, in place of the command center, while the window has one editor group.' },
+				// Claude's own button opens the tab that the title bar's Claude Code Sessions opens too.
+				'slim.hiddenEditorActions': { type: 'array', items: { type: 'string' }, default: ['claude-vscode.editor.openLast'], description: 'The commands whose buttons the editor title leaves out.' },
+			},
+		},
 		commands,
 		submenus: [{ id: 'slim.manage', label: 'Manage', icon: '$(settings-gear)' }],
 		menus: {
@@ -146,6 +157,10 @@ export function keepsExtension(name: string, manifest: { main?: string; contribu
 	if (manifest.main !== undefined) {
 		return keptWithCode.includes(name);
 	}
+	// Display languages come from the gallery, and the renderers draw notebook outputs.
+	if (name.startsWith('language-pack-') || name === 'notebook-renderers') {
+		return false;
+	}
 	return manifest.contributes?.themes === undefined && manifest.contributes?.iconThemes === undefined || keptThemes.includes(name);
 }
 
@@ -177,10 +192,34 @@ export function reachableEntries(app: string): Set<string> {
 		const entry = target.slice(store.length + 1).split('/')[0];
 		if (!reached.has(entry)) {
 			reached.add(entry);
-			pending.push(...links(join(store, entry, 'node_modules')));
+			pending.push(...links(join(store, entry, 'node_modules')).filter(link => !link.endsWith('/prebuild-install')));
 		}
 	}
 	return reached;
+}
+
+// What a package publishes for people and compilers: type declarations, TypeScript and C sources, docs, build files.
+const sources = /\.(map|[cm]?ts|md|markdown|scss|h|hpp|c|cc|cpp|o|a|d|mk|gyp|gypi|yml|tsbuildinfo|csv|dll)$/;
+const license = /(licen[sc]e|notice|copying)[^/]*$/i;
+// Copies of what the app reads elsewhere in the same package: codicons from src/icons, highlight.js as CommonJS from lib.
+const duplicates = /\/node_modules\/(@vscode\/codicons\/(dist\/(icons\/|codicon\.(html|svg)|metadata)|_iconCloud\/|preview\.png|scripts\/)|highlight\.js\/(es|scss|styles)\/)/;
+const extensionSources = /^[^/]+\/(test-workspace|[a-z-]+-src|build|scripts)\/|\.mts$|(^|\/)(tsconfig[^/]*\.json|[^/]*\.tsbuildinfo)$/;
+
+/** Whether `path`, in node_modules/.pnpm, is a file that nothing loads when the app runs. */
+export function unloaded(path: string): boolean {
+	return !license.test(path) && (sources.test(path) || duplicates.test(path));
+}
+
+/** Removes the files of `folder` that `unneeded` names. A package's links lead to packages that are in the folder themselves. */
+function removeFiles(folder: string, unneeded: (path: string) => boolean, inner = '') {
+	for (const entry of readdirSync(join(folder, inner), { withFileTypes: true })) {
+		const path = join(inner, entry.name);
+		if (entry.isDirectory()) {
+			removeFiles(folder, unneeded, path);
+		} else if (entry.isFile() && unneeded(path)) {
+			rmSync(join(folder, path));
+		}
+	}
 }
 
 /** Removes what RSCode Slim leaves out of the app folder of a package. */
@@ -203,10 +242,20 @@ export async function slimAppFolder(app: string) {
 	for (const entry of readdirSync(store).filter(entry => !reached.has(entry))) {
 		rmSync(join(store, entry), { recursive: true });
 	}
-	// Source maps and type declarations: no runtime loads them.
-	for (const file of new Bun.Glob('**/*.{map,d.ts,d.mts,d.cts}').scanSync({ cwd: store, dot: true })) {
-		rmSync(join(store, file));
-	}
+	// A package's links to one that was not reached dangle, which codesign refuses.
+	const dangling = (dir: string) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const path = join(dir, entry.name);
+			if (entry.isSymbolicLink() && !existsSync(path)) {
+				rmSync(path);
+			} else if (entry.isDirectory()) {
+				dangling(path);
+			}
+		}
+	};
+	dangling(store);
+	removeFiles(store, unloaded);
+	removeFiles(extensions, path => !path.includes('/node_modules/') && extensionSources.test(path));
 	mkdirSync(join(extensions, 'rscode-slim'));
 	writeFileSync(join(extensions, 'rscode-slim/package.json'), JSON.stringify(slimManifest, null, '\t'));
 	writeFileSync(join(extensions, 'rscode-slim/main.js'), slimStart);
@@ -218,7 +267,9 @@ export async function slimAppFolder(app: string) {
 
 if (import.meta.main) {
 	const source = resolve(process.argv[2] ?? '/Applications/RSCode.app');
-	const out = join(resolve(process.argv[3] ?? join(import.meta.dir, '../../native/target')), 'RSCode Slim.app');
+	const finished = join(resolve(process.argv[3] ?? join(import.meta.dir, '../../native/target')), 'RSCode Slim.app');
+	// Built under another name and moved at the end: macOS opens any app with the bundle id, and calls a half-made one damaged.
+	const out = `${finished}.partial`;
 	if (!existsSync(join(source, 'Contents/Resources/app/product.json'))) {
 		throw new Error(`${source} is not a packaged RSCode`);
 	}
@@ -239,6 +290,9 @@ if (import.meta.main) {
 	// (port/tools/package-app); stripping the local symbols takes their names out of crash reports.
 	const binary = join(contents, 'MacOS/rscode-slim');
 	renameSync(join(contents, 'MacOS/rscode'), binary);
+	if (process.env.BINARY) {
+		cpSync(process.env.BINARY, binary);
+	}
 	writeFileSync(join(contents, 'MacOS/rscode'), launcher, { mode: 0o755 });
 	const entitlements = join(tmpdir(), `rscode-slim-${process.pid}.entitlements`);
 	await Bun.$`codesign -d --entitlements ${entitlements} --xml ${source}`.quiet();
@@ -250,6 +304,8 @@ if (import.meta.main) {
 	}
 	rmSync(entitlements);
 	await Bun.$`codesign --verify --deep --strict ${out}`;
+	rmSync(finished, { recursive: true, force: true });
+	renameSync(out, finished);
 	const size = async (path: string) => (await Bun.$`du -sm ${path}`.text()).split('\t')[0];
-	console.log(`${out}: ${await size(out)} MB, from ${await size(source)} MB`);
+	console.log(`${finished}: ${await size(finished)} MB, from ${await size(source)} MB`);
 }
