@@ -281,7 +281,8 @@ impl Workbench {
     pub(super) fn title_bar_tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         self.forget_action_bar_items(TAB_ACTIONS);
         let count = self.editors.editors.len();
-        (count > 0).then(|| div().h(px(TAB_STRIP_HEIGHT)).flex_1().min_w_0().flex().cursor_pointer().child(self.tab_bar_tabs(0..count, false, TAB_STRIP_HEIGHT, window, cx)))
+        let context = OnceCell::new();
+        (count > 0).then(|| div().h(px(TAB_STRIP_HEIGHT)).flex_1().min_w_0().flex().cursor_pointer().child(self.tab_bar_tabs(0..count, false, TAB_STRIP_HEIGHT, &context, window, cx)))
     }
 
     /// editorGroupView.ts `titleHeight.offset`: the height of the title's tabs, without the breadcrumbs under them.
