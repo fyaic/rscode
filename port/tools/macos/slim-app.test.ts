@@ -12,7 +12,7 @@ function write(path: string, value: unknown) {
 	writeFileSync(join(app, path), JSON.stringify(value));
 }
 
-// A link at `at` to the package `name` in its .pnpm entry, as port/tools/app-files.ts makes them.
+// A link at `at` to the package `name` in its .pnpm entry, as port/tools/package/app-files.ts makes them.
 function link(at: string, name: string) {
 	const target = join(app, `node_modules/.pnpm/${name.replace('/', '+')}@1.0.0/node_modules/${name}`);
 	mkdirSync(target, { recursive: true });

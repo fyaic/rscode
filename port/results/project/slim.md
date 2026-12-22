@@ -22,8 +22,8 @@ Slim is smaller and does less at launch and at idle. A chat opens and streams as
 
 How to read it:
 
-- The rows without a chat are from `port/tools/bench` (3 runs, `IDLE_FROM=30 IDLE_SECONDS=10`, a folder of 4 files), on a Slim build that still had Git on and no package trim. VS Code is known to work in bursts at about 30 s, so its idle row is not its settled value; `port/results/benchmark.md` measures later.
-- The rows with a chat are from the scripts that became `port/tools/bench-claude`: 6 runs for the launch, 3 for the rest, in a repository of 9,982 files, with a file changing every second while the reply streams.
+- The rows without a chat are from `port/tools/perf/bench` (3 runs, `IDLE_FROM=30 IDLE_SECONDS=10`, a folder of 4 files), on a Slim build that still had Git on and no package trim. VS Code is known to work in bursts at about 30 s, so its idle row is not its settled value; `port/results/project/benchmark.md` measures later.
+- The rows with a chat are from the scripts that became `port/tools/perf/bench-claude`: 6 runs for the launch, 3 for the rest, in a repository of 9,982 files, with a file changing every second while the reply streams.
 - The footprint of RSCode and Slim with a chat is bimodal, so the rows give the two values, not a median. WebKit's GPU process is the difference, see below.
 
 ## Where the memory of a chat is
@@ -83,7 +83,7 @@ The Git extension against none (`git.enabled`), in the repository of 9,982 files
 ## Run it again
 
 ```sh
-APPS="slim=$HOME/Applications/RSCode Slim.app/Contents/MacOS/rscode;rscode=/Applications/RSCode.app/Contents/MacOS/rscode;vscode=/Applications/Visual Studio Code.app/Contents/MacOS/Code" port/tools/bench-claude
+APPS="slim=$HOME/Applications/RSCode Slim.app/Contents/MacOS/rscode;rscode=/Applications/RSCode.app/Contents/MacOS/rscode;vscode=/Applications/Visual Studio Code.app/Contents/MacOS/Code" port/tools/perf/bench-claude
 ```
 
 `FOLDER=<clone> CHURN=1` is the test with changing files, and `GIT=0` turns the Git extension off. Compare memory only between runs with the same `front`. A later run of the tool, one round each, gave 1.07 s and 673 MB in front (Slim), 1.66 s and 423 MB behind (RSCode), 2.24 s and 1091 MB behind (VS Code).

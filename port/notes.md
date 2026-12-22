@@ -1698,7 +1698,7 @@ ICU segments adjacent flags separately and supplies the Unicode `Emoji_Presentat
 
 ## RSCode Slim
 
-`port/tools/slim-app` makes it, [docs/packaging.md](../docs/packaging.md) says how to build and install it, and [port/results/slim.md](results/slim.md) has the measurements behind these decisions.
+`port/tools/macos/slim-app` makes it, [docs/packaging.md](../docs/packaging.md) says how to build and install it, and [port/results/project/slim.md](results/project/slim.md) has the measurements behind these decisions.
 
 - Slim is a finished RSCode package with files removed and one built-in extension added, not a second build configuration: an update of RSCode then needs no merge of a feature list. What the manifest can say (defaults, title bar buttons, the gear) is in that extension. The app's source has only what a manifest cannot say, behind settings that the extension registers, so in RSCode they are unset and nothing changes: `slim.tabsInTitleBar`, `slim.hiddenEditorActions`, `slim.openSideBar`.
 - The goal is the least work for a chat, not the smallest app. The trim stays because files that nothing loads cost no speed; the size-optimized builds, which were smaller, were dropped, and Slim uses the normal release profile.

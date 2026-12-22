@@ -5,7 +5,7 @@
 // It copies a finished package instead of building one, so it needs no compiler and no upstream checkout, and gives the
 // copy its own names, data folder (~/.rscode-slim) and URL scheme, so it installs and runs beside RSCode.
 //
-//   port/tools/slim-app [<RSCode.app>] [<output folder>]
+//   port/tools/macos/slim-app [<RSCode.app>] [<output folder>]
 //   Defaults: /Applications/RSCode.app, native/target. Env: IDENTITY, the signing identity (unset: ad-hoc); BINARY, an
 //   `app` build to put in place of the package's. The tabs are in the title bar only with a build that has `tabs_in_title_bar`.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -45,7 +45,7 @@ const defaults = {
 	'chat.disableAIFeatures': true,
 };
 
-// The binary reads `~/.rscode` whatever product.json `dataFolderName` says (app/src/main.rs `default_user_data`), so the
+// The binary reads `~/.rscode` whatever product.json `dataFolderName` says (app/src/main.rs `prepare_user_data`), so the
 // bundle's executable is this script, which names the slim folder unless the command line names one. `exec` keeps the
 // process macOS launched. The CLI (bin/code) passes its cli.js first, where the binary looks for it.
 export const launcher = `#!/bin/sh
@@ -184,7 +184,7 @@ function links(nodeModules: string): string[] {
 export function reachableEntries(app: string): Set<string> {
 	const store = join(realpathSync(app), 'node_modules/.pnpm');
 	const reached = new Set<string>();
-	// A built-in's packages are linked from its own node_modules and from its direct subfolders' (port/tools/shipped-files.ts packageDirs).
+	// A built-in's packages are linked from its own node_modules and from its direct subfolders' (port/tools/package/shipped-files.ts packageDirs).
 	const extensions = join(app, 'extensions');
 	const folders = (dir: string) => readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory() && entry.name !== 'node_modules').map(entry => join(dir, entry.name));
 	const owners = [app, extensions, ...folders(extensions).flatMap(extension => [extension, ...folders(extension)])];
@@ -272,7 +272,7 @@ export async function slimAppFolder(app: string) {
 
 if (import.meta.main) {
 	const source = resolve(process.argv[2] ?? '/Applications/RSCode.app');
-	const finished = join(resolve(process.argv[3] ?? join(import.meta.dir, '../../native/target')), 'RSCode Slim.app');
+	const finished = join(resolve(process.argv[3] ?? join(import.meta.dir, '../../../native/target')), 'RSCode Slim.app');
 	// Built under another name and moved at the end: macOS opens any app with the bundle id, and calls a half-made one damaged.
 	const out = `${finished}.partial`;
 	if (!existsSync(join(source, 'Contents/Resources/app/product.json'))) {
@@ -292,7 +292,7 @@ if (import.meta.main) {
 	await Bun.$`plutil -replace CFBundleURLTypes -json ${JSON.stringify([{ CFBundleTypeRole: 'Viewer', CFBundleURLName: names.nameLong, CFBundleURLSchemes: [names.urlProtocol] }])} ${plist}`;
 
 	// The edits broke the seal. The binary and the bundle keep the entitlements the source was signed with
-	// (port/tools/package-app); stripping the local symbols takes their names out of crash reports.
+	// (port/tools/macos/package-app); stripping the local symbols takes their names out of crash reports.
 	const binary = join(contents, 'MacOS/rscode-slim');
 	renameSync(join(contents, 'MacOS/rscode'), binary);
 	if (process.env.BINARY) {

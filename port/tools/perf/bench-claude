@@ -1,16 +1,16 @@
 #!/usr/bin/env bun
-// Benchmark of whole apps with one Claude Code chat open (macOS), beside port/tools/bench, which opens no chat.
+// Benchmark of whole apps with one Claude Code chat open (macOS), beside port/tools/perf/bench, which opens no chat.
 // Each run has new data and extensions folders, so exactly one chat opens. It measures from outside the process:
 //   page: launch to the chat page's first message; chat: launch to the page asking for its `claude` process
 //   memory: footprint of the process tree and the WebKit processes started since, SETTLE s after launch. WebKit's GPU
-//           process holds 230 MB more while the window is in front (port/results/slim.md): `front` says which it was
+//           process holds 230 MB more while the window is in front (port/results/project/slim.md): `front` says which it was
 //   stream: CPU by process while a canned reply streams for 20 s, 50 pieces of 12 characters a second, in % of a core
 //   git: the CPU of the Git extension's `git` calls in those 20 s, which `stream` does not include;
 //        0 when the window is behind another, where the extension does not refresh
 // The reply costs no tokens: `claudeCode.claudeProcessWrapper` is this file, which passes everything on to the real
 // `claude` and then writes the deltas itself. Claude Code must be signed in.
 //
-//   APPS="name1=executable1;name2=executable2" [FOLDER=<repository>] [RUNS=3] [CHURN=1] [GIT=0] port/tools/bench-claude
+//   APPS="name1=executable1;name2=executable2" [FOLDER=<repository>] [RUNS=3] [CHURN=1] [GIT=0] port/tools/perf/bench-claude
 //   CHURN=1 changes a Markdown file of FOLDER every second of the stream, as Claude's edits do: give a clone.
 //   GIT=0 turns the Git extension off. CLAUDE_EXTENSION names the extension's folder (default: the newest in ~/.rscode).
 import { spawn, spawnSync } from 'node:child_process';
@@ -116,7 +116,7 @@ function byName(entries: [path: string, value: number][]): Record<string, number
 async function main() {
 	const apps = (process.env.APPS ?? '').split(';').filter(Boolean).map(app => [app.slice(0, app.indexOf('=')), app.slice(app.indexOf('=') + 1)]);
 	if (apps.length === 0) {
-		throw new Error('APPS is not set: see the header of port/tools/bench-claude');
+		throw new Error('APPS is not set: see the header of port/tools/perf/bench-claude');
 	}
 	const installed = join(homedir(), '.rscode/extensions');
 	const newest = () => join(installed, readdirSync(installed).filter(name => name.startsWith('anthropic.claude-code-')).sort(Bun.semver.order as never).at(-1)!);

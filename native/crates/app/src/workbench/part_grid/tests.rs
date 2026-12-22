@@ -67,7 +67,7 @@ fn the_side_bar_is_hidden_in_an_empty_window_and_cmd_b_toggles_it_for_the_next_o
     assert!(side_bar_visible(&reopened, window_cx));
 }
 
-/// RSCode Slim (port/tools/slim-app): a folder opens without the side bar until the user shows it there.
+/// RSCode Slim (port/tools/macos/slim-app): a folder opens without the side bar until the user shows it there.
 #[gpui::test]
 fn the_side_bar_starts_hidden_in_a_folder_with_the_slim_setting_and_stays_as_left(cx: &mut TestAppContext) {
     let folder = std::env::temp_dir().join(format!("code-gpui-slim-side-bar-{}", std::process::id()));

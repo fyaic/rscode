@@ -117,7 +117,7 @@ The helper is the app's own executable: `app/src/main.rs` hands `app/src/update/
 
 ## RSCode Slim
 
-`port/tools/slim-app` cuts a finished macOS package down to a shell for the Claude Code extension and editing a repository, as `native/target/RSCode Slim.app`. It copies `/Applications/RSCode.app` (or the app given), so it needs no compiler, no upstream checkout and no Studio. The header of the script says what stays; `keptWithCode` and `keptThemes` are the lists to change. It has its own names, URL scheme and data folder, `~/.rscode-slim`, so it runs beside RSCode, and no `updateUrl`, so no update replaces it with the full app: run the script again after RSCode updates. Its own built-in extension, written by the script (`slimManifest`, `slimStart`), sets the defaults, puts the side bar's views and the gear in the title bar in place of the activity bar, and opens Claude as the first tab of a folder's window. Git integration is off by default, as Claude runs `git` itself; `git.enabled` brings it and the Source Control button back. It also registers `slim.tabsInTitleBar`, with which `app/src/workbench/title_bar_style.rs::tabs_in_title_bar` draws the tabs in the title bar in place of the command center, `slim.hiddenEditorActions`, the editor title's buttons to leave out, and `slim.openSideBar`, without which a folder first opens with the side bar closed; a package whose binary predates them needs `BINARY=native/target/release/rscode`.
+`port/tools/macos/slim-app` cuts a finished macOS package down to a shell for the Claude Code extension and editing a repository, as `native/target/RSCode Slim.app`. It copies `/Applications/RSCode.app` (or the app given), so it needs no compiler, no upstream checkout and no Studio. The header of the script says what stays; `keptWithCode` and `keptThemes` are the lists to change. It has its own names, URL scheme and data folder, `~/.rscode-slim`, so it runs beside RSCode, and no `updateUrl`, so no update replaces it with the full app: run the script again after RSCode updates. Its own built-in extension, written by the script (`slimManifest`, `slimStart`), sets the defaults, puts the side bar's views and the gear in the title bar in place of the activity bar, and opens Claude as the first tab of a folder's window. Git integration is off by default, as Claude runs `git` itself; `git.enabled` brings it and the Source Control button back. It also registers `slim.tabsInTitleBar`, with which `app/src/workbench/title_bar_style.rs::tabs_in_title_bar` draws the tabs in the title bar in place of the command center, `slim.hiddenEditorActions`, the editor title's buttons to leave out, and `slim.openSideBar`, without which a folder first opens with the side bar closed; a package whose binary predates them needs `BINARY=native/target/release/rscode`.
 
 ### Build and install RSCode Slim
 
@@ -143,7 +143,7 @@ On an Apple silicon Mac with Xcode, [Bun](https://bun.sh) and the [RSCode releas
 3. Fill Zig's cache with the terminal's packages. On an empty cache Zig 0.17.1 crashes when it fetches them itself.
 
    ```sh
-   port/tools/fetch-ghostty-zig-packages
+   port/tools/build/fetch-ghostty-zig-packages
    ```
 
 4. Build the binary. `runtime_shaders` compiles the Metal shaders when the app starts, so Xcode's Metal Toolchain component is not needed.
@@ -155,7 +155,7 @@ On an Apple silicon Mac with Xcode, [Bun](https://bun.sh) and the [RSCode releas
 5. Make the app, `native/target/RSCode Slim.app`, signed ad hoc.
 
    ```sh
-   BINARY=native/target/release/rscode port/tools/slim-app
+   BINARY=native/target/release/rscode port/tools/macos/slim-app
    ```
 
 6. Quit RSCode Slim if it runs, and put the new app in place of the old one.
@@ -175,11 +175,11 @@ On an Apple silicon Mac with Xcode, [Bun](https://bun.sh) and the [RSCode releas
 
 To update, install the new RSCode release, update the checkout to the same version and repeat steps 3 to 6; step 2 again when the VS Code version changes. Settings, extensions and sessions are in `~/.rscode-slim` and stay.
 
-The decisions are in `port/notes.md`, "RSCode Slim", and the measurements in `port/results/slim.md`.
+The decisions are in `port/notes.md`, "RSCode Slim", and the measurements in `port/results/project/slim.md`.
 
 ### Traps of RSCode Slim
 
-**Trap:** the binary reads `~/.rscode` whatever `dataFolderName` in product.json says (`app/src/main.rs::default_user_data`). The bundle's executable is therefore a script that passes `--user-data-dir` to the binary beside it. A start of that binary without the script uses the data of the full app.
+**Trap:** the binary reads `~/.rscode` whatever `dataFolderName` in product.json says (`app/src/main.rs::prepare_user_data`). The bundle's executable is therefore a script that passes `--user-data-dir` to the binary beside it. A start of that binary without the script uses the data of the full app.
 
 ## Flatpak and Snap previews
 
@@ -233,7 +233,7 @@ Review the generated Markdown and [versioned SVG](../port/results/releases/v1.15
 - `bun test port/tools/linux/pacman.test.ts` after a change to `port/tools/linux/pacman` or `port/tools/linux/system-files.ts` (it checks `.PKGINFO`, layout, permissions and, when `pacman` is installed, `pacman -Qpi` and `pacman -Qpl`).
 - `bun test port/tools/linux/rpm.test.ts` after a change to `port/tools/linux/rpm`, `port/tools/linux/system-files.ts` or `port/tools/linux/code.spec.template` (it skips where `rpmbuild` is missing, macOS); then install the package with `dnf install` on a clean Fedora (`port/notes.md` milestone 23, "RPM package").
 - `bun test port/tools/linux/deb.test.ts` after a change to `port/tools/linux/deb` or its templates (it skips where `dpkg-deb` is missing, macOS); then install the package on a clean Ubuntu 24.04 and Debian 13 and run `port/tools/linux/smoke` with `APP=/usr/share/rscode/rscode` (`port/notes.md` milestone 23, "Debian package").
-- `bun test port/tools/slim-app.test.ts` after a change to `port/tools/slim-app`.
+- `bun test port/tools/macos/slim-app.test.ts` after a change to `port/tools/macos/slim-app`.
 - `port/tools/ci/check-licenses` after a new crate, `port/tools/privacy/telemetry-source-check` after a change to what ships.
 
 ## Installer artwork and repository preview
