@@ -142,7 +142,7 @@ fn bundled_runtime_paths(exe: &Path, file: &str) -> Vec<PathBuf> {
     let dir = exe.parent();
     let mut paths = Vec::new();
     if cfg!(target_os = "macos")
-        && exe.ends_with("Contents/MacOS/rscode")
+        && dir.is_some_and(|dir| dir.ends_with("Contents/MacOS"))
         && let Some(contents) = dir.and_then(Path::parent)
     {
         paths.push(contents.join("Resources").join(file));
@@ -1073,6 +1073,15 @@ mod tests {
         } else {
             assert_eq!(paths, vec![PathBuf::from("/Applications/RSCode.app/Contents/MacOS/bun")]);
         }
+    }
+
+    /// RSCode Slim (port/tools/macos/slim-app) names the binary `rscode-slim` beside a launcher script: its bundled
+    /// Bun must still be found, not an older one on PATH, which fails the extension host.
+    #[test]
+    fn a_bundled_runtime_is_found_whatever_the_bundle_executable_is_named() {
+        let exe = Path::new("/Applications/RSCode Slim.app/Contents/MacOS/rscode-slim");
+        let paths = bundled_runtime_paths(exe, "bun");
+        assert_eq!(paths.first().map(PathBuf::as_path), Some(Path::new(if cfg!(target_os = "macos") { "/Applications/RSCode Slim.app/Contents/Resources/bun" } else { "/Applications/RSCode Slim.app/Contents/MacOS/bun" })));
     }
 
     /// The host inherits the app's working directory; a `.env` there must not reach process.env (Bun loads it by
